@@ -29,14 +29,17 @@ applyArtPack();
 
 // Private course pack: stage layouts keyed in from Chris's own cards, loaded from a file, kept out of the public site.
 const COURSEPACK_KEY = 'fk_coursepack_v1';
+const plainText = (s) => String(s).replace(/[<>&"'`]/g, '');
 function cleanCoursePack(obj) {
   const list = obj && obj.format === 'fk-coursepack-1' && Array.isArray(obj.courses) && obj.courses;
   if (!list) return null;
   const out = [];
   for (const c of list) {
     if (!c || typeof c.code !== 'string' || typeof c.name !== 'string') continue;
-    try { E.courseFromCode(c.code); } catch { continue; }
-    out.push({ id: 'pk-' + String(c.id || out.length).replace(/[^\w-]/g, ''), name: c.name.slice(0, 40), group: c.group === 'single' ? 'single' : 'gt', code: c.code, note: typeof c.note === 'string' ? c.note.slice(0, 80) : '' });
+    // Pack files come from outside the app: keep only the characters a course needs, and no HTML.
+    const code = c.code.replace(/[^\w .:*,;#%\[\]+-]/g, '');
+    try { E.courseFromCode(code); } catch { continue; }
+    out.push({ id: 'pk-' + String(c.id || out.length).replace(/[^\w-]/g, ''), name: plainText(c.name).slice(0, 40), group: c.group === 'single' ? 'single' : 'gt', code, note: typeof c.note === 'string' ? plainText(c.note).slice(0, 80) : '' });
   }
   return out.length ? out : null;
 }
