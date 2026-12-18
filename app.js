@@ -342,13 +342,15 @@ function renderSetup() {
     ${[['single', 'Single races'], ['gt', 'Grand Tour stages']].map(([grp, title]) => { const list = packCourses(teamCount(st) >= 5).filter((t) => t.group === grp); return list.length ? `<h2 style="margin-top:14px">${title}</h2>` + list.map((t) => `<div class="trackopt ${st.trackId === t.id ? 'sel' : ''}" data-track="${t.id}" role="button"><b>${esc(t.name)}</b><small>${esc(t.blurb)} · ${E.checkCourse(t.tiles, t.extended).length} squares · tiles ${esc(E.tileCodesOf(t.tiles))}</small>${profileBar(t)}
       <div class="row" style="margin-top:8px"><button class="mini" data-copy="${t.id}">Copy to my courses</button></div></div>`).join('') : ''; }).join('')}
     ${myCourses().length ? `<h2 style="margin-top:14px">My courses</h2>` : ''}
-    ${myCourses().map((t) => `<div class="trackopt ${st.trackId === t.id ? 'sel' : ''}" data-track="${t.id}" role="button"><b>${esc(t.name)}</b><small>${E.checkCourse(t.tiles, t.extended).length} squares to the line${t.extended ? ' · extended stage' : ''}</small>${profileBar(t)}
+    ${myCourses().map((t) => `<div class="trackopt ${st.trackId === t.id ? 'sel' : ''}" data-track="${t.id}" role="button"><b>${esc(t.name)}</b><small>${E.checkCourse(t.tiles, t.extended).length} squares to the line${t.extended ? ' · extended stage' : ''}${t.tiles.some((x) => x.tc) ? ` · tiles ${esc(E.tileCodesOf(t.tiles))}` : ''}</small>${profileBar(t)}
       <div class="row" style="margin-top:8px"><button class="mini" data-edit="${t.id}">Edit</button><button class="mini" data-code="${t.id}">Share code</button></div></div>`).join('')}
     <div id="codeBox"></div>
     <h2 style="margin-top:14px">Make a course</h2>
     <div class="chips">${['flat', 'hilly', 'mountain', 'cobbled'].map((k) => `<button class="chip ${(ui.genStyle || 'hilly') === k ? 'sel' : ''}" data-gen="${k}">${k[0].toUpperCase() + k.slice(1)}</button>`).join('')}</div>
     <label class="toggle"><input type="checkbox" id="gsum" ${ui.genSummit ? 'checked' : ''}><span>Summit finish</span></label>
-    <label class="toggle"><input type="checkbox" id="gext" ${ui.genExt ? 'checked' : ''}><span>Extended stage<small>24 squares longer, with a feed zone and a refresh point.</small></span></label>
+    <label class="toggle"><input type="checkbox" id="gext" ${ui.genExt ? 'checked' : ''}><span>Extended stage<small>Longer, with a feed zone and a refresh point.</small></span></label>
+    <label class="toggle"><input type="checkbox" id="ggt" ${ui.genGT !== false ? 'checked' : ''}><span>Grand Tour stage<small>Wide v/V finish and may use the roundabouts and sharp corners. Off: a single race with the u/U finish.</small></span></label>
+    <p class="hint">Courses are built from your tile box: each tile once, white or black side, and they turn the way the real tiles do.</p>
     <button class="btn secondary" id="genBtn">🎲 Generate a random course</button>
     <div class="row"><button class="btn secondary" id="blankBtn">Start from a flat course</button><button class="btn secondary" id="pasteBtn">Paste a code</button></div>
     <button class="btn secondary" id="tileBtn">Type tile codes from a stage card</button>
@@ -442,8 +444,9 @@ function bindTourPanel(st) {
 function bindCourseTools(st) {
   document.getElementById('gsum').onchange = (e) => { ui.genSummit = e.target.checked; };
   document.getElementById('gext').onchange = (e) => { ui.genExt = e.target.checked; };
-  document.getElementById('genBtn').onclick = () => openEditor({ ...E.generateCourse({ style: ui.genStyle || 'hilly', summit: !!ui.genSummit, extended: !!ui.genExt }), isNew: true }, st);
-  document.getElementById('blankBtn').onclick = () => openEditor({ id: `c-${Date.now().toString(36)}`, name: 'My course', blurb: 'Custom course.', tiles: E.generateCourse({ style: 'flat', sharp: false }).tiles, isNew: true }, st);
+  document.getElementById('ggt').onchange = (e) => { ui.genGT = e.target.checked; };
+  document.getElementById('genBtn').onclick = () => openEditor({ ...E.generateTileCourse({ style: ui.genStyle || 'hilly', summit: !!ui.genSummit, extended: !!ui.genExt, gt: ui.genGT !== false }), isNew: true }, st);
+  document.getElementById('blankBtn').onclick = () => openEditor({ id: `c-${Date.now().toString(36)}`, name: 'My course', blurb: 'Custom course.', tiles: E.parseTileCodes('a b c v'), isNew: true }, st);
   document.getElementById('tileBtn').onclick = () => {
     const box = document.getElementById('pasteBox');
     box.innerHTML = `<p class="hint">Type the tiles in order from the card's setup line. Letters as printed (lower case = white box, capitals = black box). For a black-box number add a star: 9*. Spaces are optional, e.g. <b>a b E k 9* … u</b></p>
@@ -1000,6 +1003,32 @@ function renderEditor() {
   const tcMode = tiles.some((t) => t.tc);
   const used = new Set(tiles.filter((t) => t.pc).map((t) => t.pc));
   const left = (shape) => E.BOX.filter((p) => p.s === shape && !used.has(p.id));
+  const codes = tcMode ? E.tileCodesOf(tiles).split(/\s+/).filter(Boolean) : [];
+  const setCodes = (list) => { c.tiles = E.parseTileCodes(list.join(' ')); };
+  const tcRow = (t, i) => {
+    if (t.k === 'finish') return '';
+    const inf = E.tileInfo(t), d = E.TILESET[t.tc];
+    const sides = E.tileSides(t.tc);
+    const fixedEnd = d.s === 'start' || d.s === 'finish';
+    const lastBody = codes.length - 2;
+    return `<div class="tile ${sel === i ? 'sel' : ''} ${chk.clashTile === i ? 'clash' : ''}" data-tile="${i}">
+      <span class="tk"><b class="pcl ${inf.dark ? 'tcb' : 'tcw'}">${esc(inf.label)}</b>${E.tileShapeLabel(inf)}${d.turn ? (d.turn === 'L' ? ' left' : ' right') : ''}${d.s === 'finish' ? (d.fin === 'up' ? ' (uphill)' : ' (flat)') : ''}</span>
+      <span class="cells">${inf.s === 'O' ? raCells() : cellsHtml(inf.ter)}</span>
+      <span class="tools">${sides.length > 1 ? `<button class="mini" data-flip="${i}" title="Turn the tile over">${inf.dark ? 'black→white' : 'white→black'}</button>` : ''}${fixedEnd ? '' : `<button class="mini" data-mv="${i}:-1" ${i <= (E.TILESET[codes[0]].s === 'start' ? 1 : 0) ? 'disabled' : ''}>↑</button><button class="mini" data-mv="${i}:1" ${i >= lastBody ? 'disabled' : ''}>↓</button><button class="mini" data-del="${i}">✕</button>`}</span>
+    </div>`;
+  };
+  const TC_GROUPS = [['S', 'Straights', (d) => d.s === 'S' && /^[a-z]$/i.test(d.tile)], ['G', 'Soft turns', (d) => d.s === 'G'], ['T', 'Sharp turns', (d) => d.s === 'T'], ['O', 'Roundabouts & corners', (d) => d.s === 'O' || d.s === 'Z'], ['X', 'Extra tiles (cobbles, feed zones)', (d) => d.s === 'S' && /^\d$/.test(d.tile)], ['F', 'Start & finish', (d) => d.s === 'start' || d.s === 'finish']];
+  const usedTiles = new Set(codes.map((x) => E.TILESET[x].tile));
+  const tcLeft = (grp) => { const f = TC_GROUPS.find((x) => x[0] === grp)[2]; return [...new Set(Object.values(E.TILESET).filter((d) => f(d) && !usedTiles.has(d.tile)).map((d) => d.tile))]; };
+  const tcPicker = tcMode && ui.pick ? (() => {
+    const grp = TC_GROUPS.find((x) => x[0] === ui.pick);
+    const avail = tcLeft(ui.pick);
+    const sideBtn = (code) => { const d = E.TILESET[code]; return `<button class="pside" data-tcpick="${esc(code)}"><span class="cells">${d.s === 'O' ? raCells() : cellsHtml(d.ter)}</span><small><b class="pcl ${d.dark ? 'tcb' : 'tcw'}">${esc(code)}</b> ${d.dark ? 'black' : 'white'}${d.turn ? (d.turn === 'L' ? ' · left' : ' · right') : ''}${d.fin ? (d.fin === 'up' ? ' · uphill' : ' · flat') : ''}</small></button>`; };
+    return `<div class="panel picker"><h3>${grp[1]} left in the box</h3>
+      ${avail.length ? avail.map((k) => `<div class="pick">${E.tileSides(Object.values(E.TILESET).find((d) => d.tile === k).code).map(sideBtn).join('')}</div>`).join('') : '<p class="hint">None left: every tile of this kind is already in the course.</p>'}
+      ${ui.pick === 'F' ? '<p class="hint">A start replaces your start tile and a finish replaces your finish tile.</p>' : ''}
+      <button class="btn secondary" id="pickClose">Close</button></div>`;
+  })() : '';
   const tileRow = (t, i) => {
     if (t.k === 'finish') {
       return `<div class="tile fin"><span class="tk">🏁 Finish</span>
@@ -1013,7 +1042,7 @@ function renderEditor() {
       <span class="tools">${t.pc && inf.s !== 'O' ? `<button class="mini" data-side="${i}" title="Flip the piece over">${t.side === 'A' ? 'A→B' : 'B→A'}</button>` : ''}${curve ? `<button class="mini" data-turn="${i}" title="Turn left or right">${t.turn === 'L' ? '↺' : '↻'}</button>` : ''}<button class="mini" data-mv="${i}:-1" ${i === 0 ? 'disabled' : ''}>↑</button><button class="mini" data-mv="${i}:1" ${i >= fin - 1 ? 'disabled' : ''}>↓</button><button class="mini" data-del="${i}">✕</button></span>
     </div>`;
   };
-  const picker = ui.pick ? (() => {
+  const picker = !tcMode && ui.pick ? (() => {
     const avail = left(ui.pick);
     return `<div class="panel picker"><h3>Pick a ${E.SHAPES[ui.pick].label.toLowerCase()} from the box</h3>
       ${avail.length ? avail.map((p) => p.s === 'O' ? `<div class="pick"><b class="pcl">${p.id}</b>
@@ -1034,10 +1063,14 @@ function renderEditor() {
     ${mode === 'points' ? `<p class="hint">Tap a square to place points there (tap again to change): small sprint 2/1 → big sprint 5/3/1 → small mountain 2/1 → big mountain 5/3/1 → none. Points are used in tour stages. With none placed, the game picks them from the course profile${tcMode ? ' using the Grand Tour rules, the same way the stage cards do' : ''}.</p>
       <div class="ptlist">${c.points.length ? c.points.slice().sort((a, b) => a.pos - b.pos).map((p) => `<span class="ptag ${p.side}">${p.side === 'sprint' ? 'Sprint' : 'Mountain'} ${p.size === 'major' ? '5/3/1' : '2/1'} · ${chk.length + E.START_ZONE - p.pos} to go</span>`).join('') : '<span class="hint">No points placed.</span>'}</div>
       ${c.points.length ? '<button class="btn secondary" id="clearPts">Remove all points</button>' : ''}`
-    : tcMode ? `<p class="hint">Built from tile codes: lower case and plain numbers are white-box sides, capitals and starred numbers (9*) are black-box sides. Each tile turns the way the real tile does, so there is nothing to flip. Edit the codes and tap Rebuild.</p>
+    : tcMode ? `<p class="hint">Built from your tile box: lower case and plain numbers are white sides, capitals and starred numbers (9*) are black sides. Each tile is used once and turns the way the real tile does. Turn a tile over with white→black, tap a row to select it (new tiles go after it). Untangle turns over tiles that have the same road on both sides to stop the road crossing itself. You can also type the codes and tap Rebuild.</p>
+    <div class="tiles">${tiles.map(tcRow).join('')}</div>
+    <p class="hint">Left in the box: ${TC_GROUPS.map(([k, label]) => `${tcLeft(k).length} ${label.toLowerCase()}`).join(', ')}.</p>
+    <div class="addbar">${TC_GROUPS.map(([k, label]) => `<button class="chip" data-add="${k}" ${tcLeft(k).length ? '' : 'disabled'}>+ ${label}</button>`).join('')}</div>
+    ${tcPicker}
+    <button class="btn secondary" id="untangle">🔀 Untangle the road</button>
     <textarea id="tcEdit" rows="2" autocapitalize="off" autocorrect="off" spellcheck="false" style="width:100%;font:inherit;font-size:16px;border-radius:10px;border:1px solid var(--line);padding:8px">${esc(E.tileCodesOf(tiles))}</textarea>
-    <button class="btn secondary" id="tcRebuild">Rebuild from codes</button>
-    <div class="tiles">${tiles.map(tileRow).join('')}</div>`
+    <button class="btn secondary" id="tcRebuild">Rebuild from codes</button>`
     : `<p class="hint">The box has 30 double-sided pieces. Side A is flat road; side B has the climbs, descents, cobbles, feed zone or sharp bends. The two roundabouts turn left on side A and right on side B. Each piece can be used once. Flip a piece with A→B, turn a curve with ↺/↻, and tap a row to select it: new pieces go after the selected one. Numbers on the map are piece numbers.</p>
     <div class="tiles">${tiles.map(tileRow).join('')}</div>
     <p class="hint">Left in the box: ${counts}.</p>
@@ -1109,6 +1142,30 @@ function renderEditor() {
     ui.pick = null;
     rerender();
   }));
+  app.querySelectorAll('[data-flip]').forEach((el) => el.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const i = +el.dataset.flip;
+    const sides = E.tileSides(codes[i]);
+    const list = codes.slice(); list[i] = sides[(sides.indexOf(codes[i]) + 1) % sides.length];
+    try { setCodes(list); ui.selTile = i; rerender(); } catch (err) { document.getElementById('edMsg').textContent = err.message; }
+  }));
+  app.querySelectorAll('[data-tcpick]').forEach((el) => el.addEventListener('click', () => {
+    const code = el.dataset.tcpick; const d = E.TILESET[code];
+    if (!d) return;
+    const list = codes.slice();
+    const hasStart = list.length && E.TILESET[list[0]].s === 'start';
+    let at;
+    if (d.s === 'start') { if (hasStart) list[0] = code; else list.unshift(code); at = 0; }
+    else if (d.s === 'finish') { list[list.length - 1] = code; at = list.length - 1; }
+    else {
+      at = sel != null && sel < list.length - 1 ? sel + 1 : list.length - 1;
+      if (hasStart && at < 1) at = 1;
+      const startSq = at < list.length - 1 ? tileSquares(at)[0] : (at > 0 ? tileSquares(at - 1).at(-1) + 1 : E.START_ZONE);
+      shiftPoints(startSq, d.ter.length);
+      list.splice(at, 0, code);
+    }
+    try { setCodes(list); ui.selTile = at; ui.pick = null; rerender(); } catch (err) { document.getElementById('edMsg').textContent = err.message; }
+  }));
   const pc = document.getElementById('pickClose');
   if (pc) pc.onclick = () => { ui.pick = null; rerender(); };
   const cp = document.getElementById('clearPts');
@@ -1121,7 +1178,7 @@ function renderEditor() {
   const un = document.getElementById('untangle');
   if (un) un.onclick = () => {
     const laid = E.autoTurns(tiles, Math.random, { maxW: 26, maxH: 20 }) || E.autoTurns(tiles, Math.random, { maxW: 40, maxH: 30, budget: 80000 });
-    if (laid) { c.tiles = laid; rerender(); }
+    if (laid) { c.tiles = tcMode ? E.parseTileCodes(E.tileCodesOf(laid)) : laid; rerender(); }
     else document.getElementById('edMsg').textContent = 'No layout without crossings was found for these pieces. Try moving a straight or adding a curve.';
   };
   const finish = (selectIt) => {

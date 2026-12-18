@@ -349,7 +349,13 @@ export function autoTurns(tiles, rng = Math.random, { keep = false, maxW = 16, m
     const inf = t.k === 'finish' ? { s: 'S', ter: '-'.repeat(RUNOFF) } : tileInfo(t);
     const curve = !!SHAPES[inf.s].deg && !t.tc;
     let opts = [null];
-    if (curve && keep && t.turn) opts = [t.turn, t.turn === 'L' ? 'R' : 'L'];
+    if (t.tc && !keep && SIDE_SWAP[t.tc]) {
+      // A tile whose other side has the same road (only the turn differs) can be flipped over.
+      const cx = (bb.x0 + bb.x1) / 2, cy = (bb.y0 + bb.y1) / 2;
+      const score = (code) => { let e = pose; for (const sp of tileSpecs(tcTile(code), ti)) e = step(jumpPose(e, sp.jump), sp.a, sp.len || 1); const f = step(e, 0, 3); return Math.hypot(f.x - cx, f.y - cy); };
+      opts = [t.tc, SIDE_SWAP[t.tc]].sort((a, b) => score(a) - score(b));
+      if (rng() < wander) opts.reverse();
+    } else if (curve && keep && t.turn) opts = [t.turn, t.turn === 'L' ? 'R' : 'L'];
     else if (curve) {
       // Prefer the turn that keeps the road near the middle of what is already laid, with some chance.
       const cx = (bb.x0 + bb.x1) / 2, cy = (bb.y0 + bb.y1) / 2;
@@ -359,6 +365,7 @@ export function autoTurns(tiles, rng = Math.random, { keep = false, maxW = 16, m
     }
     for (const o of opts) {
       if (curve) setTurn(t, o);
+      if (t.tc && o) Object.assign(t, tcTile(o));
       let p = pose; const b = { ...bb }; let ok = true; const start = placed.length, xstart = extras.length;
       for (const sp of tileSpecs(t, ti)) {
         if (sp.hidden) continue;
@@ -430,6 +437,118 @@ export function checkCourse(tiles, extended = false) {
   const clashTile = ci >= 0 ? geom[ci].ti : -1;
   if (ci >= 0) warnings.push(clashTile === fin ? 'The run-off after the finish runs into the road. Flip a curve near the end.' : `The road runs into itself at piece ${clashTile + 1}. Flip a curve before it (↺/↻) or use “Untangle”.`);
   return { length: sq.length, sections, warnings, clashTile };
+}
+
+// A course tile from a tile code.
+export function tcTile(code) { const d = TILESET[code]; return { tc: code, ...(d.turn ? { turn: d.turn } : {}) }; }
+// The other side of a tile, when it has the same road (only the turn is mirrored): flipping it keeps the profile.
+export const SIDE_SWAP = (() => {
+  const out = {};
+  for (const d of Object.values(TILESET)) {
+    const o = Object.values(TILESET).find((x) => x.tile === d.tile && x.code !== d.code);
+    if (o && o.s === d.s && o.ter === d.ter && o.turn && o.turn !== d.turn) out[d.code] = o.code;
+  }
+  return out;
+})();
+// Both sides of a tile, white first.
+export function tileSides(code) {
+  const k = TILESET[code].tile;
+  return Object.values(TILESET).filter((d) => d.tile === k).sort((a, b) => a.dark - b.dark).map((d) => d.code);
+}
+
+// Random course from the real tile box (each tile once, white or black side), laid out like the stage cards:
+// a start, about 7 straights (more on extended stages) and the 12 curves, plus Grand Tour roundabouts and sharp
+// corners, and a finish (v/V for Grand Tour stages, u/U for single races).
+// style: 'flat' | 'hilly' | 'mountain' | 'cobbled'. summit: uphill finish (V/U).
+export function generateTileCourse({ style = 'hilly', summit = false, extended = false, gt = true } = {}, rng = Math.random) {
+  let best = null;
+  for (let attempt = 0; attempt < 120 && !(best && attempt >= 15); attempt++) {
+    const tiles = planTiles({ style, summit, extended, gt }, rng);
+    const lim = attempt < 70 ? { maxW: extended ? 30 : 26, maxH: extended ? 21 : 19 } : { maxW: 44, maxH: 30 };
+    const laid = autoTurns(tiles, rng, { ...lim, budget: 15000 });
+    if (!laid) continue;
+    const geom = courseGeom(laid);
+    const xs = geom.map((q) => q.x), ys = geom.map((q) => q.y);
+    const area = (Math.max(...xs) - Math.min(...xs) + 2) * (Math.max(...ys) - Math.min(...ys) + 2);
+    if (!best || area < best.area) best = { laid, area };
+  }
+  if (!best) throw new Error('Could not lay out a course');
+  const names = { flat: ['Coast Road', 'Canal Run', 'Harbour Loop', 'Valley Floor'], hilly: ['Rolling Ridge', 'Vineyard Hills', 'Two Chapels', 'Orchard Climb'], mountain: ['High Col', 'Eagle Pass', 'Glacier Road', 'Cloud Summit'], cobbled: ['Old Town Stones', 'Mining Lanes', 'Farm Tracks', 'Mill Road'] }[style];
+  const tiles = best.laid.map((t) => (t.tc ? tcTile(t.tc) : { ...t }));
+  return { id: `gen-${Date.now().toString(36)}${Math.floor(rng() * 1e4)}`, name: names[Math.floor(rng() * names.length)] + (extended ? ' (extended)' : ''), blurb: 'Randomly generated course.', tiles, extended };
+}
+
+function planTiles({ style, summit, extended, gt }, rng) {
+  const ri = (a, b) => a + Math.floor(rng() * (b - a + 1));
+  const pick = (arr) => arr[Math.floor(rng() * arr.length)];
+  const T = TILESET;
+  const ends = (c, ch) => T[c].ter.endsWith(ch);
+  // Base tiles: 7 straights and 12 curves, all used (as on the stage cards).
+  const straights = shuffle(['b', 'c', 'd', 'f', 'l', 'm', 'n'], rng);
+  const curves = ['e', 'g', 'i', 'j', 'o', 'p', 'h', 'k', 'q', 'r', 's', 't'];
+  const side = {}; // tile letter -> chosen code
+  const blocks = []; // groups of codes kept together in this order
+  const free = new Set([...straights, ...curves]);
+  const take = (codes) => { for (const c of codes) { free.delete(T[c].tile); side[T[c].tile] = c; } return codes; };
+  const avail = (pred) => Object.values(T).filter((d) => free.has(d.tile) && pred(d)).map((d) => d.code);
+  // Climbs: an uphill tile or two, often followed by a descent.
+  const upTiles = (d) => d.dark && d.ter.includes('u') && !d.ter.includes('d') && d.s !== 'finish' && d.s !== 'start';
+  // Each climb is one unbroken run: a tile that ends climbing, tiles that climb all the way, then maybe a descent.
+  const climbs = Math.max(0, { flat: 0, hilly: ri(1, 2), mountain: ri(2, 3), cobbled: ri(0, 1) }[style] - (summit && style !== 'mountain' ? 1 : 0));
+  for (let k = 0; k < climbs; k++) {
+    const len = style === 'mountain' ? ri(2, 4) : ri(1, 2);
+    const block = [];
+    let a = avail((d) => upTiles(d) && ends(d.code, 'u'));
+    if (a.length) block.push(...take([pick(a)]));
+    for (let j = 1; j < len; j++) { a = avail((d) => d.dark && /^u+$/.test(d.ter) && d.s !== 'finish'); if (a.length) block.push(...take([pick(a)])); }
+    if (rng() < (style === 'mountain' ? 0.5 : 0.3)) { a = avail((d) => d.dark && /^u+d+$/.test(d.ter)); if (a.length) block.push(...take([pick(a)])); }
+    else if (rng() < 0.7) { a = avail((d) => d.dark && /^d+-*$/.test(d.ter)); if (a.length) block.push(...take([pick(a)])); }
+    if (block.length) blocks.push(block);
+  }
+  // Summit finish: the last tiles before the line climb.
+  let tail = [];
+  if (summit) {
+    const len = style === 'mountain' ? ri(2, 3) : ri(1, 2);
+    let a = avail((d) => upTiles(d) && ends(d.code, 'u'));
+    if (a.length) tail.push(...take([pick(a)]));
+    for (let j = 1; j < len; j++) { a = avail((d) => d.dark && /^u+$/.test(d.ter) && d.s !== 'finish'); if (a.length) tail.push(...take([pick(a)])); }
+  }
+  // Everything else: white side, or a black side with the same flat road (it only turns the other way).
+  for (const k of [...free]) { const w = k; take([SIDE_SWAP[w] && rng() < 0.5 ? SIDE_SWAP[w] : w]); }
+  // Cobbled stages swap two or three flat straights for cobbled ones.
+  const cobbles = style === 'cobbled' ? shuffle(['5', '6', '7', '8', ...(extended ? [] : ['3*', '4*'])], rng).slice(0, summit ? 2 : ri(2, 3)) : [];
+  if (cobbles.length) { let left = cobbles.length; for (const k of straights) if (left && side[k] === k && !blocks.flat().includes(k)) { side[k] = null; left--; } }
+  const singles = [...straights, ...curves].filter((k) => !blocks.flat().some((c) => T[c].tile === k) && !tail.some((c) => T[c].tile === k)).map((k) => side[k]).filter(Boolean);
+  // Grand Tour pieces: roundabouts and sharp corners.
+  if (gt) {
+    const nO = style === 'mountain' ? ri(0, 1) : ri(0, 2);
+    for (const r of shuffle(['x', 'y'], rng).slice(0, nO)) singles.push(rng() < 0.5 ? r : r.toUpperCase());
+    if (rng() < 0.4) singles.push(rng() < 0.5 ? 'z' : 'Z');
+  }
+  // Cobbles and the feed zone come from the extra (numbered) tiles.
+  const extra = [];
+  extra.push(...cobbles);
+  const usedNum = new Set(extra.map((c) => T[c].tile));
+  if (extended) {
+    const feed = pick(['3', '4']);
+    usedNum.add(T[feed].tile);
+    const more = shuffle(['2', '2*', '9*', ...(style === 'cobbled' ? ['6*', '8*'] : [])].filter((c) => !usedNum.has(T[c].tile)), rng);
+    const fill = [];
+    for (const c of more) if (fill.length < 3 && !fill.some((x) => T[x].tile === T[c].tile)) fill.push(c);
+    extra.push(...fill);
+    // feed zone around the middle
+    singles.push({ feed });
+  }
+  // Mix blocks and singles; the start is followed by a straight.
+  const units = shuffle([...blocks.map((b) => ({ b })), ...singles.map((c) => (typeof c === 'string' ? { b: [c] } : { b: [c.feed], feed: true })), ...extra.map((c) => ({ b: [c] }))], rng);
+  const firstS = units.findIndex((u) => !u.feed && u.b.length === 1 && T[u.b[0]].s === 'S' && T[u.b[0]].ter === '------');
+  if (firstS > 0) units.unshift(...units.splice(firstS, 1));
+  const fi = units.findIndex((u) => u.feed);
+  if (fi >= 0) { const [u] = units.splice(fi, 1); units.splice(Math.round(units.length / 2) + ri(-2, 2), 0, u); }
+  const body = units.flatMap((u) => u.b);
+  const start = pick(['a', 'A']);
+  const finish = gt ? (summit ? 'V' : 'v') : summit ? 'U' : 'u';
+  return parseTileCodes([start, ...body, ...tail, finish].join(' '));
 }
 
 // Random course from the box, following the stage design guidance: about 7 straights (11 on extended
