@@ -1555,13 +1555,51 @@ export function newTour(opts) {
   return { v: 1, opts, idx: 0, carry: null, history: [], lastOrder: [], teams: {}, riders: {}, jerseys: {}, done: false, bonus: null };
 }
 
+// The teams a tour line-up makes, with the ids, names and colours newGame gives them.
+export function tourTeams(opts) {
+  const out = opts.players.map((p, i) => ({ id: `p${i}`, name: p.name || `Player ${i + 1}`, color: p.color, kind: 'human' }));
+  const used = new Set(opts.players.map((p) => p.color));
+  const spare = COLORS.filter((c) => !used.has(c.id));
+  if (opts.peloton) out.push({ id: 'peloton', name: 'Peloton (bot)', color: spare.shift().id, kind: 'peloton' });
+  if (opts.powerhouse) out.push({ id: 'power', name: 'Powerhouse (bot)', color: spare.shift().id, kind: 'muscle' });
+  return out;
+}
+
+// Pick up a tour played on the table. opts as newTour, with stages = the stages still to ride.
+// state: { played: stages already ridden, teams: { tid: tour points }, riders: { riderId: { time, sprint, mountain } },
+//          fatigue: { riderId: tired cards in that deck } }
+export function resumeTour(opts, state, rng = Math.random) {
+  const played = Math.max(1, Math.floor(state.played) || 1);
+  const done = Array.from({ length: played }, (_, k) => ({ played: true, name: `Stage ${k + 1}` }));
+  const tour = newTour({ ...opts, stages: [...done, ...opts.stages], startFatigue: 0 });
+  tour.idx = played;
+  tour.resumed = played;
+  const num = (v, max) => (Number.isFinite(+v) ? Math.max(0, Math.min(max, Math.floor(+v))) : 0);
+  const carry = {};
+  for (const t of tourTeams(opts)) {
+    tour.teams[t.id] = { name: t.name, color: t.color, kind: t.kind, podium: 0, rest: 0, bonus: 0, prior: num(state.teams?.[t.id], 999) };
+    const p = t.kind === 'human' ? opts.players[+t.id.slice(1)] : null;
+    for (const type of ['R', 'S']) {
+      const id = `${t.id}-${type}`;
+      const x = state.riders?.[id] || {};
+      tour.riders[id] = { team: t.id, type, time: num(x.time, 99 * 3600), sprint: num(x.sprint, 999), mountain: num(x.mountain, 999), stages: [], prior: num(x.time, 99 * 3600) };
+      if (p) carry[id] = shuffle([...buildDeck(type, p.arch?.[type]), ...Array(num(state.fatigue?.[id], 60)).fill('F')], rng);
+    }
+  }
+  tour.carry = carry;
+  tour.lastOrder = classification(tour, 'time');
+  tour.jerseys = computeJerseys(tour);
+  return tour;
+}
+
 export function startStage(tour, rng = Math.random) {
   const def = tour.opts.stages[tour.idx];
   let placeOrder = null;
   if (tour.idx > 0) {
     const hs = tour.opts.players.map((_, i) => `p${i}`);
     const bestTime = (tid) => Math.min(...['R', 'S'].map((t) => tour.riders[`${tid}-${t}`]?.time ?? 1e9));
-    placeOrder = hs.sort((a, b) => (tour.teams[a]?.tp || 0) - (tour.teams[b]?.tp || 0) || bestTime(b) - bestTime(a));
+    const tp = (tid) => (tour.teams[tid] ? teamTP(tour.teams[tid]) : 0);
+    placeOrder = hs.sort((a, b) => tp(a) - tp(b) || bestTime(b) - bestTime(a));
   }
   return newGame({ ...tour.opts, course: def, tourMode: true, carry: tour.carry, placeOrder, jerseys: tour.jerseys, startFatigue: tour.idx ? 0 : tour.opts.startFatigue }, rng);
 }
@@ -1643,7 +1681,7 @@ export function finishTour(tour) {
   tour.done = true;
 }
 
-export const teamTP = (tm) => tm.podium + tm.rest + tm.bonus;
+export const teamTP = (tm) => (tm.prior || 0) + tm.podium + tm.rest + tm.bonus;
 export function tourRanking(tour) {
   return Object.keys(tour.teams).sort((a, b) => teamTP(tour.teams[b]) - teamTP(tour.teams[a]) || Math.min(tieOrder(tour, `${a}-R`), tieOrder(tour, `${a}-S`)) - Math.min(tieOrder(tour, `${b}-R`), tieOrder(tour, `${b}-S`)));
 }
