@@ -397,11 +397,11 @@ function tourPanel(st) {
     ${n < 7 ? '<p class="hint">No rest day on tours shorter than 7 stages.</p>' : n === 7 ? `<label class="toggle"><input type="checkbox" id="trest" ${st.tourRest ? 'checked' : ''}><span>Rest day after stage ${restAt + 1}<small>Classification leaders earn tour points; everyone else sheds extra fatigue.</small></span></label>` : `<p class="hint"><b>Rest day after stage ${restAt + 1}</b> (compulsory on tours longer than 7 stages).</p>`}
     <h2 style="margin-top:14px">Pick your stages</h2>
     <p class="hint">Tap stages to add or remove them. They're raced in stage-number order. One team time trial per tour, and one individual time trial unless you ride all 21.</p>
-    <div class="stagegrid">${list.map((c) => { const x = stats[c.id]; const on = st.tourPick.includes(c.id); return `<button class="stagepick ${on ? 'sel' : ''}" data-pick="${c.id}"><b>${c.stage ?? esc(c.name)}</b><small>${x.squares} sq${tag(x) ? '<br>' + tag(x) : ''}<br>${x.sprint ? `🟢${x.sprint} ` : ''}${x.mountain ? `⛰${x.mountain}` : ''}</small></button>`; }).join('')}</div>
+    <div class="stagegrid">${list.map((c) => { const x = stats[c.id]; const on = st.tourPick.includes(c.id); return `<button class="stagepick ${on ? 'sel' : ''}" data-pick="${esc(c.id)}"><b>${esc(c.stage ?? c.name)}</b><small>${x.squares} sq${tag(x) ? '<br>' + tag(x) : ''}<br>${x.sprint ? `🟢${x.sprint} ` : ''}${x.mountain ? `⛰${x.mountain}` : ''}</small></button>`; }).join('')}</div>
     <div class="row"><button class="btn secondary" id="tpAuto">Pick for me</button><button class="btn secondary" id="tpClear">Clear</button></div>
     <div class="box tourtot"><b>Your tour</b>${probs.length ? `<div class="bad">${probs.map(esc).join('<br>')}</div>` : ''}
       <table class="sheet-t"><tbody>
-        <tr><td>Stages</td><td class="num">${picked.length}${picked.length ? ` (${picked.map((c) => c.stage).join(', ')})` : ''}</td></tr>
+        <tr><td>Stages</td><td class="num">${picked.length}${picked.length ? ` (${picked.map((c) => esc(c.stage ?? c.name)).join(', ')})` : ''}</td></tr>
         <tr><td>Total distance</td><td class="num">${tot.sq} squares</td></tr>
         <tr><td>Sprint points on offer</td><td class="num">${tot.sp}</td></tr>
         <tr><td>Mountain points on offer</td><td class="num">${tot.mt}</td></tr>
@@ -412,7 +412,7 @@ function tourPanel(st) {
       </tbody></table></div>
     <details class="box"><summary><b>Grand Tour settings: tour points</b></summary>
       <p class="hint">Points for each place, separated by commas (e.g. 3,2,1). Use 0 to switch a category off.</p>
-      ${SCORE_ROWS.map(([k, label]) => `<label class="field">${label}<input type="text" inputmode="numeric" data-score="${k}" value="${k === 'rest' ? sc.rest : sc[k].join(',')}" style="width:100%;font:inherit;font-size:16px;border-radius:10px;border:1px solid var(--line);padding:6px"></label>`).join('')}
+      ${SCORE_ROWS.map(([k, label]) => `<label class="field">${label}<input type="text" inputmode="numeric" data-score="${k}" value="${esc(k === 'rest' ? sc.rest : sc[k].join(','))}" style="width:100%;font:inherit;font-size:16px;border-radius:10px;border:1px solid var(--line);padding:6px"></label>`).join('')}
       <div class="row"><button class="mini" id="scoreReset">Back to the standard points</button></div>
     </details>
   </div>`;
