@@ -380,7 +380,7 @@ function renderSetup() {
   const steps = stepsFor(st);
   const i = Math.max(0, Math.min(steps.length - 1, ui.step || 0));
   ui.step = i;
-  const key = steps[i];
+  const key = Object.keys(STEP_TITLE).find((k) => k === steps[i]) || 'type';
   const last = i === steps.length - 1;
   const body = { type: stepType, riders: stepRiders, course: stepCourse, stages: stepStages, options: stepOptions, summary: stepSummary }[key](st);
   const nextLabel = last ? (st.mode === 'tour' ? 'Start the tour' : 'Go to the start line') : 'Next';
@@ -411,7 +411,7 @@ function stepType(st) {
     <button class="door ${st.mode === 'tour' ? 'main' : ''}" data-mode="tour" ${gt ? '' : 'disabled'}><span><b>Grand Tour</b><small>${gt ? '3 to 21 stages with jerseys, time gaps and tour points.' : 'Load your course pack in Settings first: the tour is built from your stage cards.'}</small></span><i>›</i></button>`;
 }
 function bindType(st) {
-  app.querySelectorAll('[data-mode]').forEach((el) => el.addEventListener('click', () => { st.mode = el.dataset.mode; saveSetup(st); go('setup', { setup: st, step: 1 }); }));
+  app.querySelectorAll('[data-mode]').forEach((el) => el.addEventListener('click', () => { st.mode = el.dataset.mode === 'tour' ? 'tour' : 'single'; saveSetup(st); go('setup', { setup: st, step: 1 }); }));
 }
 
 // Step 2: players, colours, specialists and computer teams
@@ -573,7 +573,7 @@ function bindStages(st) {
   app.querySelectorAll('[data-dot]').forEach((b) => b.addEventListener('click', () => goCard(+b.dataset.dot)));
   car.addEventListener('keydown', (e) => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); goCard((ui.carIdx || 0) + (e.key === 'ArrowLeft' ? -1 : 1)); } });
   car.tabIndex = 0;
-  app.querySelectorAll('[data-tlen]').forEach((el) => el.addEventListener('click', () => { st.tourLen = +el.dataset.tlen; st.tourPick = autoPick(list, st.tourLen); saveSetup(st); renderSetup(); }));
+  app.querySelectorAll('[data-tlen]').forEach((el) => el.addEventListener('click', () => { st.tourLen = TOUR_LENGTHS.find((n) => n === +el.dataset.tlen) || 5; st.tourPick = autoPick(list, st.tourLen); saveSetup(st); renderSetup(); }));
   document.getElementById('tpAuto').onclick = () => { st.tourPick = autoPick(list, n()); saveSetup(st); renderSetup(); };
   document.getElementById('tpClear').onclick = () => { st.tourPick = []; saveSetup(st); renderSetup(); };
   goCard(ui.carIdx || 0, false);
