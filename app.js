@@ -420,7 +420,7 @@ function stepType(st) {
     <button class="door ${st.mode === 'real' ? 'main' : ''}" data-mode="real" ${gt ? '' : 'disabled'}><span><b>Continue a real-life tour</b><small>${gt ? 'Carry on a Grand Tour you have been playing on the table: enter the standings, tired cards and specialists, then ride the rest here.' : 'Needs your course pack too.'}</small></span><i>›</i></button>`;
 }
 function bindType(st) {
-  app.querySelectorAll('[data-mode]').forEach((el) => el.addEventListener('click', () => { st.mode = ['tour', 'real'].includes(el.dataset.mode) ? el.dataset.mode : 'single'; saveSetup(st); go('setup', { setup: st, step: 1 }); }));
+  app.querySelectorAll('[data-mode]').forEach((el) => el.addEventListener('click', () => { st.mode = el.dataset.mode === 'tour' ? 'tour' : el.dataset.mode === 'real' ? 'real' : 'single'; saveSetup(st); go('setup', { setup: st, step: 1 }); }));
 }
 
 // Step 2: players, colours, specialists and computer teams
@@ -677,9 +677,12 @@ function buildRealTour(st, rng) {
   return E.resumeTour({ players: st.players, peloton: st.peloton, powerhouse: st.powerhouse, weather: st.weather, stages, restAfter, scoring: E.cleanScoring(st.scoring) },
     { played: r.played, teams: r.tp, riders: r.riders, fatigue: r.fatigue }, rng);
 }
+// Known team and rider ids for this line-up: values read back from the page are matched against these.
+const knownTeam = (st, v) => E.tourTeams(st).map((t) => t.id).find((id) => id === v);
+const knownRider = (st, v) => E.tourTeams(st).flatMap((t) => [`${t.id}-R`, `${t.id}-S`]).find((id) => id === v);
 const stepper = (key, val, lo, hi, label) => `<div class="stepper" data-stepper="${key}"><button class="mini" data-d="-1" ${val <= lo ? 'disabled' : ''} aria-label="Fewer ${label}">−</button><b>${val}</b><button class="mini" data-d="1" ${val >= hi ? 'disabled' : ''} aria-label="More ${label}">+</button></div>`;
 function bindSteppers(onChange) {
-  app.querySelectorAll('[data-stepper]').forEach((el) => el.querySelectorAll('[data-d]').forEach((b) => b.addEventListener('click', () => onChange(el.dataset.stepper, +b.dataset.d))));
+  app.querySelectorAll('[data-stepper]').forEach((el) => el.querySelectorAll('[data-d]').forEach((b) => b.addEventListener('click', () => onChange(el.dataset.stepper, b.dataset.d === '1' ? 1 : -1))));
 }
 
 // Real-life tour, step 3: how long the tour is and how far you have got
@@ -699,9 +702,9 @@ function stepProgress(st) {
 function bindProgress(st) {
   const r = realState(st);
   const changed = () => { realState(st); st.tourPick = realDefaultPick(st, gtStages(st)); ui.carIdx = 0; saveSetup(st); renderSetup(); };
-  bindSteppers((k, d) => { if (k === 'total') { r.total += d; r.rest = undefined; } else r.played += d; changed(); });
-  app.querySelectorAll('[data-total]').forEach((el) => el.addEventListener('click', () => { r.total = +el.dataset.total; r.rest = undefined; changed(); }));
-  document.getElementById('realRest').onchange = (e) => { r.rest = +e.target.value; saveSetup(st); renderSetup(); };
+  bindSteppers((k, d) => { if (k !== 'total' && k !== 'played') return; if (k === 'total') { r.total += d; r.rest = undefined; } else r.played += d; changed(); });
+  app.querySelectorAll('[data-total]').forEach((el) => el.addEventListener('click', () => { r.total = TOUR_LENGTHS.find((n) => n === +el.dataset.total) || 21; r.rest = undefined; changed(); }));
+  document.getElementById('realRest').onchange = (e) => { r.rest = Array.from({ length: r.total }, (_, k) => k).find((k) => k === +e.target.value) ?? 0; saveSetup(st); renderSetup(); };
 }
 
 // Real-life tour, step 5: tour points, times and points after the last stage ridden
@@ -730,14 +733,16 @@ function bindScores(st) {
     document.getElementById('jerseyPreview').innerHTML = `<b>Jerseys from these numbers</b>${Object.entries(tr.jerseys).map(([id, j]) => `<div>${jerseyIcon(j)} ${JERSEY_NAME[j]}: ${name(id)}</div>`).join('')}`;
   };
   app.querySelectorAll('[data-sc]').forEach((el) => el.addEventListener('input', () => {
-    const [id, f] = el.dataset.sc.split(':');
+    const [rid, fld] = el.dataset.sc.split(':');
+    const id = knownRider(st, rid); const f = ['min', 'sec', 'sprint', 'mountain'].find((k) => k === fld);
+    if (!id || !f) return;
     const x = (r.riders[id] ||= {});
     const v = clampInt(el.value, 0, f === 'sec' ? 59 : 999, 0);
     if (f === 'min' || f === 'sec') { const t = clampInt(x.time, 0, 99 * 3600, 0); x.time = f === 'min' ? v * 60 + (t % 60) : Math.floor(t / 60) * 60 + v; }
     else x[f] = v;
     saveSetup(st); preview();
   }));
-  app.querySelectorAll('[data-tp]').forEach((el) => el.addEventListener('input', () => { r.tp[el.dataset.tp] = clampInt(el.value, 0, 999, 0); saveSetup(st); }));
+  app.querySelectorAll('[data-tp]').forEach((el) => el.addEventListener('input', () => { const id = knownTeam(st, el.dataset.tp); if (id) { r.tp[id] = clampInt(el.value, 0, 999, 0); saveSetup(st); } }));
   preview();
 }
 
@@ -753,7 +758,7 @@ function stepDecks(st) {
 }
 function bindDecks(st) {
   const r = realState(st);
-  bindSteppers((id, d) => { r.fatigue[id] = clampInt((r.fatigue[id] || 0) + d, 0, 60, 0); saveSetup(st); renderSetup(); });
+  bindSteppers((key, d) => { const id = knownRider(st, key); if (!id) return; r.fatigue[id] = clampInt((r.fatigue[id] || 0) + d, 0, 60, 0); saveSetup(st); renderSetup(); });
 }
 
 // Real-life tour, last step: check everything before carrying on
