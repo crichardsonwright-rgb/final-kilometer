@@ -62,7 +62,7 @@ export function boxDescribe(p) {
 // Terrain string and shape of any tile.
 export function tileInfo(t) {
   if (t.k === 'finish') return null;
-  if (t.tc) { const d = TILESET[t.tc]; return { s: d.s, ter: d.ter, label: d.code.replace('*', ''), dark: d.dark, tc: true }; }
+  if (t.tc) { const d = TILESET[t.tc]; return { s: d.s, ter: d.ter, label: d.code.replaceAll('*', ''), dark: d.dark, tc: true }; }
   if (t.pc) {
     const p = BOX[t.pc - 1];
     if (p.s === 'O') return { s: 'O', ter: RA_TER, label: `${t.pc}${t.side}` };
@@ -124,7 +124,7 @@ export const TILESET = (() => {
   add('7', 'S', '--cccc'); add('7*', 'S', 'ccc---');
   add('8', 'S', '---ccc'); add('8*', 'S', 'ccccc-');
   add('9', 'S', 'ss-'); add('9*', 'S', 'ww-');
-  for (const t of Object.values(T)) { t.dark = /^[A-Z]$|\*$/.test(t.code); t.tile = t.code.replace('*', '').toLowerCase(); }
+  for (const t of Object.values(T)) { t.dark = /^[A-Z]$|\*$/.test(t.code); t.tile = t.code.replaceAll('*', '').toLowerCase(); }
   return T;
 })();
 // Shape geometry for tile codes: turn per unit of road for each square (sign added by the turn).
@@ -142,8 +142,8 @@ export function parseTileCodes(text) {
   re.lastIndex = 0;
   while (re.lastIndex < src.length && (m = re.exec(src))) {
     const code = m[1] || m[2] ? `${m[1] || m[2]}*` : m[3] ? m[3] + (m[4] || '') : m[5];
-    if (!TILESET[code]) throw new Error(`Unknown tile code “${code}”.`);
-    out.push(code);
+    if (!Object.hasOwn(TILESET, code)) throw new Error(`Unknown tile code “${code}”.`);
+    out.push(TILESET[code].code); // the stored code comes from the tile table, never from the typed text
   }
   if (re.lastIndex < src.length && src.slice(re.lastIndex).trim()) throw new Error(`Could not read “${src.slice(re.lastIndex).trim().slice(0, 6)}”.`);
   if (!out.length) throw new Error('Type the tile codes from the card.');
