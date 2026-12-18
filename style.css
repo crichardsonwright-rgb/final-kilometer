@@ -130,6 +130,7 @@ div.trackopt { cursor: pointer; }
 /* Race log */
 .log { font-size: 13.5px; line-height: 1.4; max-height: 22dvh; overflow-y: auto; border-top: 2px solid var(--ink); padding-top: 6px; }
 .log div { padding: 2px 0; }
+.log.fixed { height: 20dvh; max-height: none; } /* the round log scrolls inside, so the map keeps its size while moves play out */
 .drawer .row .btn { margin: 10px 4px 2px; }
 
 /* Results */

@@ -729,7 +729,7 @@ async function renderReveal() {
   const cards = ev.find((e) => e.type === 'reveal').cards;
   const order = E.ranking({ riders: Object.fromEntries(Object.entries(before).map(([id, p]) => [id, { id, ...p }])) });
   const body = `<div class="played">${order.map((o) => { const r = g.riders[o.id]; return `<div class="cardcap"><svg viewBox="-16 -34 32 36" width="28" aria-hidden="true">${cyclist(0, 0, colorHex(E.team(g, r.team).color))}</svg>${ecard(cards[r.id], 'disabled', false, true, artFor(r, cards[r.id]))}<small>${r.type}</small></div>`; }).join('')}</div>
-    <div class="log" id="log"></div>
+    <div class="log fixed" id="log"></div>
     <div class="row"><button class="btn secondary" id="skip">Skip</button><button class="btn" id="next" disabled>${g.phase === 'over' ? 'See the results' : 'Next round'}</button></div>`;
   app.innerHTML = stage(header(g.track.name, `ROUND ${round}`), body);
   bindMenu();
