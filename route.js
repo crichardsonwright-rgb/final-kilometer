@@ -76,7 +76,7 @@ function stepG(g, u) {
   return { x: g.x + (Math.sin(g.h + a * u) - Math.sin(g.h)) / a, y: g.y - (Math.cos(g.h + a * u) - Math.cos(g.h)) / a, h: g.h + a * u };
 }
 function onSq(g, u, off = 0) { const q = stepG(g, u * (g.len || 1)); return { x: q.x - Math.sin(q.h) * off, y: q.y + Math.cos(q.h) * off, h: q.h }; }
-const sqWidth = (q) => (q.split ? 1.9 : q.lanes >= 3 ? 1.45 : 1);
+const sqWidth = (q) => (q.split ? 1.9 : q.narrow ? 0.62 : q.lanes >= 3 ? 1.45 : 1);
 // Roundabout split lanes: the inner lane cuts the corner in front of the island, the outer lane goes round it.
 const RA_W = 0.56;
 function raCell(track, p, lane) {
@@ -191,7 +191,16 @@ export function routeMap(track, riders = [], opts = {}) {
       const a = pt(g, 0.25, -inSide * 0.15), b = pt(g, 0.8, inSide * 0.25);
       s += `<line x1="${f(a.x)}" y1="${f(a.y)}" x2="${f(b.x)}" y2="${f(b.y)}" stroke="${PAL.paper}" stroke-width="2.5" opacity=".8"/><circle cx="${f(b.x)}" cy="${f(b.y)}" r="3.5" fill="${PAL.paper}" opacity=".8"/>`;
     }
-    if (q.hazard && q.w !== 'wet') s += `<polygon points="${poly(g, sqWidth(q) - 0.12)}" fill="none" stroke="${PAL.sun}" stroke-width="3"/>`;
+    if (q.narrow) {
+      // wet single-lane squares of a sharp-corners tile: wavy blue edges and a puddle
+      for (const side of [-1, 1]) {
+        let d = '';
+        for (let i = 0; i <= 12; i++) { const c = pt(g, i / 12, side * (sqWidth(q) / 2 - 0.06 - (i % 2) * 0.07)); d += `${i ? 'L' : 'M'}${f(c.x)} ${f(c.y)}`; }
+        s += `<path d="${d}" stroke="#8cc3d8" stroke-width="2.2" fill="none"/>`;
+      }
+      const m = pt(g, 0.5, 0);
+      s += `<ellipse cx="${f(m.x)}" cy="${f(m.y)}" rx="5" ry="3" fill="#8cc3d8" opacity=".75"/>`;
+    } else if (q.hazard && q.w !== 'wet') s += `<polygon points="${poly(g, sqWidth(q) - 0.12)}" fill="none" stroke="${PAL.sun}" stroke-width="3"/>`;
     if (clashSet != null && g.ti === clashSet) s += `<polygon points="${poly(g, sqWidth(q) + 0.2)}" fill="rgba(198,40,40,.35)" stroke="#c62828" stroke-width="3"/>`;
     if (q.t === 'cobble') for (let k = 0; k < 7; k++) { const c = pt(g, 0.1 + rand() * 0.8, (rand() - 0.5) * 0.8); s += `<circle cx="${f(c.x)}" cy="${f(c.y)}" r="1.6" fill="${PAL.paper}" opacity=".5"/>`; }
   });
@@ -230,7 +239,7 @@ export function routeMap(track, riders = [], opts = {}) {
     if (opts.numbers !== false && !small && toGo > 0 && toGo % 10 === 0 && p >= 5) { const c = side(p, 0.5, w / 2 + 0.38); s += `<text x="${f(c.x)}" y="${f(c.y + 4)}" font-size="11" text-anchor="middle" fill="${PAL.ink}" font-family="'Josefin Sans',sans-serif" font-weight="800">${toGo}</text>`; }
     if (p === track.refresh) { const c = side(p, 0.5, w / 2 + 0.55); s += `<g transform="translate(${f(c.x)} ${f(c.y)})"><rect x="-15" y="-7.5" width="30" height="15" rx="4" fill="${PAL.supply}" stroke="${PAL.ink}"/><text y="4" font-size="10" text-anchor="middle" fill="${PAL.ink}" font-weight="800" font-family="'Josefin Sans',sans-serif">+24</text></g>`; }
     if (opts.labels && track.pieces && g.ti >= 0 && (p === 0 || geom[p - 1].ti !== g.ti) && track.pieces[g.ti]) {
-      const c = side(p, 0.5, (g.a < 0 ? 1 : -1) * (w / 2 + 0.42));
+      const c = side(p, 0.5, (g.lside || (g.a < 0 ? 1 : -1)) * (w / 2 + 0.42));
       if (track.piecesDark) {
         // tile codes: a white box or a black box, like the corner of the tile
         const dk = track.piecesDark[g.ti];

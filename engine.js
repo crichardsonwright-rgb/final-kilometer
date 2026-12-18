@@ -42,7 +42,7 @@ export const SHAPES = {
 // Roundabout: 3 two-lane squares (the last is the fork), then the split: inner lane 3 squares, outer lane 5.
 export const RA_TER = 'eefooooo';
 // Terrain letters: - flat, u climb, d descent, c cobbles, s feed zone, h sharp bend (flat, crash risk).
-export const TER = { '-': 'flat', u: 'up', d: 'down', c: 'cobble', s: 'supply', h: 'flat', e: 'flat', f: 'flat', o: 'flat', w: 'flat' };
+export const TER = { '-': 'flat', u: 'up', d: 'down', c: 'cobble', s: 'supply', h: 'flat', e: 'flat', f: 'flat', o: 'flat', w: 'flat', n: 'flat' };
 const TERC = { flat: '-', up: 'u', down: 'd', cobble: 'c', supply: 's' };
 export const BOX = [
   ['S', 'uuuuuu'], ['S', 'uuuuuu'], ['S', '--uuuu'], ['S', 'uuuu--'], ['S', 'uuuddd'], ['S', 'dddddd'],
@@ -83,7 +83,7 @@ export function setTurn(t, turn) { if (t.tc) return t; t.turn = turn; if (t.pc &
 // Shapes: S straight, G 45° curve, T 90° curve, O roundabout, Z sharp corners (two square 90° corners
 // making a U-turn), start/finish. Curves turn the way the tile does when ridden from its tab end.
 // Terrain per square: - flat, u climb, d descent, c cobbles (1 lane), s supply zone (3 lanes, min speed 4),
-// w wide road (3 lanes), h sharp corner (crash if blocked). '?' in note = side not photographed yet.
+// w wide road (3 lanes), n wet single-lane square of a sharp-corners tile (crash if blocked). '?' in note = side not photographed yet.
 export const TILESET = (() => {
   const T = {};
   const add = (code, s, ter, turn, extra = {}) => { T[code] = { code, s, ter, ...(turn ? { turn } : {}), ...extra }; };
@@ -113,7 +113,7 @@ export const TILESET = (() => {
   add('v', 'finish', '-', null, { fin: 'flat', wide: true }); add('V', 'finish', 'u', null, { fin: 'up', wide: true });
   add('x', 'O', RA_TER, 'L'); add('X', 'O', RA_TER, 'R');
   add('y', 'O', RA_TER, 'L'); add('Y', 'O', RA_TER, 'R', { guess: true });
-  add('z', 'Z', '-h--h-', 'L'); add('Z', 'Z', '-h--h-', 'R');
+  add('z', 'Z', '--nnn-', 'L'); add('Z', 'Z', '--nnn-', 'R');
   // Peloton: 3-lane start, breakaway, supply zones, cobbles, bonus tile.
   add('1', 'start', 'ww', null, { gridLanes: 3 }); add('1*', 'start', 'w', null, { gridLanes: 3, grid: 5 });
   add('2', 'S', 'wwww--'); add('2*', 'S', '------');
@@ -128,7 +128,7 @@ export const TILESET = (() => {
   return T;
 })();
 // Shape geometry for tile codes: turn per unit of road for each square (sign added by the turn).
-const Z_TURN = [0, Math.PI / 2, 0, 0, Math.PI / 2, 0];
+export const NARROW = 0.62; // drawn width of a single-lane wet square
 export function tileShapeLabel(info) {
   return { S: 'Straight', G: 'Soft turn (45°)', T: 'Sharp turn (90°)', O: 'Roundabout', Z: 'Sharp corners', start: 'Start', finish: 'Finish' }[info.s] || info.s;
 }
@@ -203,6 +203,12 @@ function step(p, a, u) {
   if (!a) return { x: p.x + Math.cos(p.h) * u, y: p.y + Math.sin(p.h) * u, h: p.h };
   return { x: p.x + (Math.sin(p.h + a * u) - Math.sin(p.h)) / a, y: p.y - (Math.cos(p.h + a * u) - Math.cos(p.h)) / a, h: p.h + a * u };
 }
+// A square corner: shift the pose (forward, sideways to the right) and turn on the spot before a square.
+function jumpPose(p, j) {
+  if (!j) return p;
+  const c = Math.cos(p.h), s = Math.sin(p.h);
+  return { x: p.x + c * j.f - s * j.r, y: p.y + s * j.f + c * j.r, h: p.h + j.dh };
+}
 // Point on square g at fraction u, offset sideways (positive = right-hand side of travel).
 export function pointOn(g, u, off = 0) {
   const q = step(g, g.a, u * (g.len || 1));
@@ -260,7 +266,12 @@ function tileSpecs(t, ti) {
   // A finish tile from the tile box only has its own squares beyond the line: the rest of the run-off is hidden.
   if (t.k === 'finish') return Array.from({ length: RUNOFF }, (_, i) => ({ a: 0, ti, ...(t.lanes > 2 ? { wide: true } : {}), ...(t.n != null && i >= t.n ? { len: 0.02, hidden: true } : {}) }));
   const inf = tileInfo(t);
-  if (inf.s === 'Z') return Z_TURN.map((a) => ({ a: a * (t.turn === 'L' ? -1 : 1), ti }));
+  if (inf.s === 'Z') {
+    // Two 2-lane squares, a square corner onto the flat edge of 3 single-lane wet squares, a square corner back, one 2-lane square.
+    const k = t.turn === 'L' ? -1 : 1, hw = NARROW / 2;
+    return [...inf.ter].map((ch, i) => ({ a: 0, ti, ...(ch === 'n' ? { narrow: true } : {}), ...(i === 0 ? { lside: -k } : {}),
+      ...(i === 2 ? { jump: { f: hw, r: -0.5 * k, dh: (k * Math.PI) / 2 } } : i === 5 ? { jump: { f: -0.5, r: hw * k, dh: (k * Math.PI) / 2 } } : {}) }));
+  }
   if (inf.s === 'O') {
     // Drawn as 3 straight squares and a 90° arc of length 4 shared by the 5 split squares.
     const a = (Math.PI / 2 / 4) * (t.turn === 'L' ? -1 : 1);
@@ -279,7 +290,7 @@ function squareSpecs(tiles) {
 }
 function layoutSpecs(sp) {
   let p = { x: 0, y: 0, h: 0 };
-  return sp.map((s) => { const g = { x: p.x, y: p.y, h: p.h, a: s.a, ti: s.ti, wide: !!s.wide, ...(s.len ? { len: s.len } : {}), ...(s.ra ? { ra: true } : {}), ...(s.ra0 ? { ra0: true } : {}), ...(s.hidden ? { hidden: true } : {}) }; p = step(p, s.a, s.len || 1); return g; });
+  return sp.map((s) => { p = jumpPose(p, s.jump); const g = { x: p.x, y: p.y, h: p.h, a: s.a, ti: s.ti, wide: !!s.wide, ...(s.len ? { len: s.len } : {}), ...(s.ra ? { ra: true } : {}), ...(s.ra0 ? { ra0: true } : {}), ...(s.hidden ? { hidden: true } : {}), ...(s.narrow ? { narrow: true } : {}), ...(s.lside ? { lside: s.lside } : {}) }; p = step(p, s.a, s.len || 1); return g; });
 }
 export const CLEAR = 1.6; // minimum distance between square centres of different parts of the road
 const tooClose = (c1, w1, c2, w2) => { const lim = CLEAR + (w1 || w2 ? 0.25 : 0); const dx = c1.x - c2.x, dy = c1.y - c2.y; return dx * dx + dy * dy < lim * lim; };
@@ -313,7 +324,7 @@ export function attachGeom(track, def) {
   if (track.geom && track.geom.length === track.squares.length) return track;
   let geom = def?.tiles ? courseGeom(def.tiles) : null;
   if (!geom || geom.length !== track.squares.length) geom = serpentineGeom(track.squares.length);
-  track.geom = geom.map((g) => ({ x: +g.x.toFixed(4), y: +g.y.toFixed(4), h: +g.h.toFixed(5), a: +g.a.toFixed(5), ti: g.ti, wide: g.wide || undefined, len: g.len, ra: g.ra, ra0: g.ra0, hidden: g.hidden }));
+  track.geom = geom.map((g) => ({ x: +g.x.toFixed(4), y: +g.y.toFixed(4), h: +g.h.toFixed(5), a: +g.a.toFixed(5), ti: g.ti, wide: g.wide || undefined, len: g.len, ra: g.ra, ra0: g.ra0, hidden: g.hidden, narrow: g.narrow, lside: g.lside }));
   if (def?.tiles) {
     track.pieces = def.tiles.map((t) => (t.k === 'finish' ? '' : tileInfo(t).label));
     if (def.tiles.some((t) => t.tc)) track.piecesDark = def.tiles.map((t) => !!(t.tc && TILESET[t.tc].dark));
@@ -342,7 +353,7 @@ export function autoTurns(tiles, rng = Math.random, { keep = false, maxW = 16, m
     else if (curve) {
       // Prefer the turn that keeps the road near the middle of what is already laid, with some chance.
       const cx = (bb.x0 + bb.x1) / 2, cy = (bb.y0 + bb.y1) / 2;
-      const score = (o) => { let e = pose; for (const sp of tileSpecs(setTurn({ ...t }, o), ti)) e = step(e, sp.a, sp.len || 1); const f = step(e, 0, 3); return Math.hypot(f.x - cx, f.y - cy); };
+      const score = (o) => { let e = pose; for (const sp of tileSpecs(setTurn({ ...t }, o), ti)) e = step(jumpPose(e, sp.jump), sp.a, sp.len || 1); const f = step(e, 0, 3); return Math.hypot(f.x - cx, f.y - cy); };
       opts = score('L') < score('R') ? ['L', 'R'] : ['R', 'L'];
       if (rng() < wander) opts.reverse();
     }
@@ -351,6 +362,7 @@ export function autoTurns(tiles, rng = Math.random, { keep = false, maxW = 16, m
       let p = pose; const b = { ...bb }; let ok = true; const start = placed.length, xstart = extras.length;
       for (const sp of tileSpecs(t, ti)) {
         if (sp.hidden) continue;
+        p = jumpPose(p, sp.jump);
         const g = { ...p, a: sp.a, len: sp.len };
         const c = pointOn(g, 0.5);
         const wide = !!sp.wide;
@@ -595,8 +607,9 @@ export function buildTrack(def, weatherOn, rng = Math.random) {
     }
     let k = 0;
     for (const c of tileInfo(tile).ter) {
-      const q = { t: TER[c], lanes: c === 'w' ? 3 : TERRAIN[TER[c]].lanes };
+      const q = { t: TER[c], lanes: c === 'w' ? 3 : c === 'n' ? 1 : TERRAIN[TER[c]].lanes };
       if (c === 'h') q.hazard = true;
+      if (c === 'n') { q.hazard = true; q.narrow = true; }
       if (c === 'f') q.fork = true;
       if (c === 'o') { q.split = true; q.k = k++; }
       squares.push(q);
