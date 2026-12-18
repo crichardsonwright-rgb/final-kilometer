@@ -133,6 +133,7 @@ function ridersFor(positions, focus) {
 
 // Time-check flags on a time trial map.
 const checkTokens = () => (g.checks ? g.checks.map((pos, i) => ({ pos, side: 'check', left: [`T${i + 1}`] })) : undefined);
+const mapRot = new Map();
 function drawBoard(opts = {}) {
   lastBoardOpts = opts;
   const board = document.getElementById('board');
@@ -144,11 +145,15 @@ function drawBoard(opts = {}) {
   const n = g.track.squares.length;
   const rs = ridersFor(opts.positions, opts.focus);
   const focusPos = opts.focusPos ?? opts.scrollTo ?? (rs.length ? Math.max(...rs.map((r) => r.pos)) : 0);
-  const rot = bestRotation(g.track, H / W);
+  // The map keeps one orientation for the whole race: chosen once per course, never per screen or per move.
+  const rotKey = `${g.track.id || g.track.name}|${g.track.squares.length}|${g.track.finish}`;
+  if (!mapRot.has(rotKey)) mapRot.set(rotKey, bestRotation(g.track, Math.max(0.5, (window.innerHeight * 0.55) / Math.max(260, window.innerWidth))));
+  const rot = mapRot.get(rotKey);
   const scale = zoom === 0 ? 0 : zoom === 1 ? 28 : 46;
   const toks = opts.tokens ?? g.tokens ?? checkTokens();
   lastMap = routeMap(g.track, rs, { width: W, height: H, scale, rot, seed: 3, highlight: opts.highlight, ghost: opts.ghost, danger: opts.danger, tokens: toks, labels: opts.labels, clash: opts.clash });
   board.innerHTML = lastMap.svg;
+  board.dataset.rot = rot;
   board.style.width = `${Math.max(W, lastMap.width)}px`;
   const strip = document.getElementById('overview');
   if (strip) {
