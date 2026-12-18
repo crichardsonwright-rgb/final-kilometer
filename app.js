@@ -421,13 +421,14 @@ function artScene(r) {
   if (q.w) return 'wind';
   return 'flat';
 }
-function artFor(r) {
+function artFor(r, card) {
   if (!r) return null;
   const col = E.team(g, r.team).color;
+  if (card === 'F') return ART[`${col}-${r.type}-tired`] || null; // tired cards: the exhausted picture, or plain
   const sc = artScene(r);
   return ART[`${col}-${r.type}-${sc}`] || ART[`${col}-${r.type}-flat`] || null;
 }
-const ecard = (c, attrs = '', sel = false, small = false, art = null) => { const pw = E.cardPowers(c); art = c === 'F' ? null : art; return `<button class="ecard ${c === 'F' ? 'f' : ''} ${pw.length ? 'pw' : ''} ${sel ? 'sel' : ''} ${small ? 'sm' : ''} ${art ? 'art' : ''}" ${art ? `style="background-image:url('${art}')"` : ''} ${attrs} ${pw.length ? `title="${esc(pw.map((p) => E.POWERS[p].label).join('. '))}"` : ''}><span>${E.cardValue(c)}</span>${c === 'F' ? '<small>tired</small>' : pw.length ? `<small>${powerTags(c)}</small>` : ''}</button>`; };
+const ecard = (c, attrs = '', sel = false, small = false, art = null) => { const pw = E.cardPowers(c); return `<button class="ecard ${c === 'F' ? 'f' : ''} ${pw.length ? 'pw' : ''} ${sel ? 'sel' : ''} ${small ? 'sm' : ''} ${art ? 'art' : ''}" ${art ? `style="background-image:url('${art}')"` : ''} ${attrs} ${pw.length ? `title="${esc(pw.map((p) => E.POWERS[p].label).join('. '))}"` : ''}><span>${E.cardValue(c)}</span>${c === 'F' ? '<small>tired</small>' : pw.length ? `<small>${powerTags(c)}</small>` : ''}</button>`; };
 
 function renderEnergy() {
   const t = E.humanTeams(g)[g.energyIdx];
@@ -440,7 +441,7 @@ function renderEnergy() {
   let boardOpts = { focusPos: Math.max(...rs.map((r) => r.pos)) };
   if (bothDone) {
     body = `<div class="ptitle">Cards chosen</div>
-      <div class="hand">${rs.map((r) => `<div class="cardcap">${ecard(r.played, 'disabled', false, false, artFor(r))}<small>${RIDER_NAME[r.type]}</small></div>`).join('')}</div>
+      <div class="hand">${rs.map((r) => `<div class="cardcap">${ecard(r.played, 'disabled', false, false, artFor(r, r.played))}<small>${RIDER_NAME[r.type]}</small></div>`).join('')}</div>
       <button class="btn" id="done">Lock in and hide</button>`;
   } else if (!active || active.played != null) {
     body = `<div class="ptitle">Choose a rider to draw for</div>
@@ -462,7 +463,7 @@ function renderEnergy() {
       preview = `Moves ${v}${notes.length ? ` (${notes.join(', ')})` : ''}, ${toGo > 0 ? `${toGo} to the line` : 'over the line!'} if the road is clear`;
     }
     body = `<div class="drow"><span class="ptitle">${RIDER_NAME[active.type]}: keep one</span><span class="hint">${deckInfo(active)}</span></div>
-      <div class="hand">${hand.map((c, i) => ecard(c, `data-card="${i}"`, sel === i, false, artFor(active))).join('')}</div>
+      <div class="hand">${hand.map((c, i) => ecard(c, `data-card="${i}"`, sel === i, false, artFor(active, c))).join('')}</div>
       <div class="preview">${preview}</div>
       <button class="btn" id="keep" ${sel == null ? 'disabled' : ''}>Keep this card</button>`;
     boardOpts = { focus: active.id, ghost, focusPos: ghost?.pos ?? active.pos };
@@ -531,7 +532,7 @@ async function renderReveal() {
   const pos = JSON.parse(JSON.stringify(before));
   const cards = ev.find((e) => e.type === 'reveal').cards;
   const order = E.ranking({ riders: Object.fromEntries(Object.entries(before).map(([id, p]) => [id, { id, ...p }])) });
-  const body = `<div class="played">${order.map((o) => { const r = g.riders[o.id]; return `<div class="cardcap"><svg viewBox="-16 -34 32 36" width="28" aria-hidden="true">${cyclist(0, 0, colorHex(E.team(g, r.team).color))}</svg>${ecard(cards[r.id], 'disabled', false, true, artFor(r))}<small>${r.type}</small></div>`; }).join('')}</div>
+  const body = `<div class="played">${order.map((o) => { const r = g.riders[o.id]; return `<div class="cardcap"><svg viewBox="-16 -34 32 36" width="28" aria-hidden="true">${cyclist(0, 0, colorHex(E.team(g, r.team).color))}</svg>${ecard(cards[r.id], 'disabled', false, true, artFor(r, cards[r.id]))}<small>${r.type}</small></div>`; }).join('')}</div>
     <div class="log" id="log"></div>
     <div class="row"><button class="btn secondary" id="skip">Skip</button><button class="btn" id="next" disabled>${g.phase === 'over' ? 'See the results' : 'Next round'}</button></div>`;
   app.innerHTML = stage(header(g.track.name, `ROUND ${round}`), body);
