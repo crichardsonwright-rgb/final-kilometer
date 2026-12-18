@@ -42,7 +42,7 @@ function cleanCoursePack(obj) {
     let code56 = clean(c.code56);
     try { E.courseFromCode(code); } catch { continue; }
     try { if (code56) E.courseFromCode(code56); } catch { code56 = null; }
-    out.push({ id: 'pk-' + String(c.id || out.length).replace(/[^\w-]/g, ''), name: plainText(c.name).slice(0, 40), group: c.group === 'single' ? 'single' : 'gt', stage: Number.isInteger(c.stage) ? c.stage : null, code, code56, note: typeof c.note === 'string' ? plainText(c.note).slice(0, 80) : '' });
+    out.push({ id: 'pk-' + String(c.id || out.length).replace(/[^\w-]/g, ''), name: plainText(c.name).slice(0, 40), group: c.group === 'single' || c.group === 'fan' ? c.group : 'gt', stage: Number.isInteger(c.stage) ? c.stage : null, code, code56, note: typeof c.note === 'string' ? plainText(c.note).slice(0, 80) : '' });
   }
   return out.length ? out : null;
 }
@@ -339,7 +339,7 @@ function renderSetup() {
   </div>
   ${tourMode ? tourPanel(st) : `<div class="panel"><h2>Course</h2>
     ${coursePack() ? '' : '<p class="hint">Load your course pack from the main menu to race the Grand Tour stages and single races.</p>'}
-    ${[['single', 'Single races'], ['gt', 'Grand Tour stages']].map(([grp, title]) => { const list = packCourses(teamCount(st) >= 5).filter((t) => t.group === grp); return list.length ? `<h2 style="margin-top:14px">${title}</h2>` + list.map((t) => `<div class="trackopt ${st.trackId === t.id ? 'sel' : ''}" data-track="${t.id}" role="button"><b>${esc(t.name)}</b><small>${esc(t.blurb)} · ${E.checkCourse(t.tiles, t.extended).length} squares · tiles ${esc(E.tileCodesOf(t.tiles))}</small>${profileBar(t)}
+    ${[['single', 'Single races'], ['fan', 'Fan-made single races'], ['gt', 'Grand Tour stages']].map(([grp, title]) => { const list = packCourses(teamCount(st) >= 5).filter((t) => t.group === grp); return list.length ? `<h2 style="margin-top:14px">${title}</h2>` + list.map((t) => `<div class="trackopt ${st.trackId === t.id ? 'sel' : ''}" data-track="${t.id}" role="button"><b>${esc(t.name)}</b><small>${esc(t.blurb)} · ${E.checkCourse(t.tiles, t.extended).length} squares · tiles ${esc(E.tileCodesOf(t.tiles))}</small>${profileBar(t)}
       <div class="row" style="margin-top:8px"><button class="mini" data-copy="${t.id}">Copy to my courses</button></div></div>`).join('') : ''; }).join('')}
     ${myCourses().length ? `<h2 style="margin-top:14px">My courses</h2>` : ''}
     ${myCourses().map((t) => `<div class="trackopt ${st.trackId === t.id ? 'sel' : ''}" data-track="${t.id}" role="button"><b>${esc(t.name)}</b><small>${E.checkCourse(t.tiles, t.extended).length} squares to the line${t.extended ? ' · extended stage' : ''}${t.tiles.some((x) => x.tc) ? ` · tiles ${esc(E.tileCodesOf(t.tiles))}` : ''}</small>${profileBar(t)}
