@@ -52,6 +52,7 @@ function packCourses(big = false) { return (coursePack() || []).map((c) => ({ ..
 const teamCount = (st) => st.players.length + (st.peloton ? 1 : 0) + (st.powerhouse ? 1 : 0);
 const gtStages = (st) => packCourses(teamCount(st) >= 5).filter((c) => c.group === 'gt').sort((a, b) => (a.stage ?? 99) - (b.stage ?? 99));
 const TOUR_LENGTHS = [3, 5, 7, 9, 14, 21];
+const tourLen = (st) => TOUR_LENGTHS.find((k) => k === st.tourLen) || 5;
 // Pick n stages spread across the Grand Tour: keeps the order of the stage numbers.
 function autoPick(list, n) {
   if (n >= list.length) return list.map((c) => c.id);
@@ -60,7 +61,7 @@ function autoPick(list, n) {
   return [...new Set(out)];
 }
 // How many stages the picker wants: the tour length, or what is left of a real-life tour.
-const pickN = (st) => (st.mode === 'real' ? realState(st).total - realState(st).played : st.tourLen || 5);
+const pickN = (st) => (st.mode === 'real' ? realState(st).total - realState(st).played : tourLen(st));
 function tourPickProblems(st, list) {
   const n = pickN(st);
   const full = st.mode === 'real' ? realState(st).total : n;
@@ -464,7 +465,7 @@ function stepCourse(st) {
   const cur = chosenCourse(st);
   if (!ui.courseTab || !tabs.some(([k]) => k === ui.courseTab)) ui.courseTab = cur?.grp || tabs[0]?.[0];
   const row = (c) => { const f = courseFacts(c); const sel = c.id === st.trackId;
-    return `<button class="crow ${sel ? 'sel' : ''}" data-track="${esc(c.id)}" data-grp="${c.grp}" data-q="${esc((c.name + ' ' + f.words.join(' ')).toLowerCase())}"><span class="ct"><b>${sel ? '✓ ' : ''}${esc(c.name)}</b><small>${f.squares} squares · ${esc(f.words.join(' · '))}</small></span><span class="cmini">${f.mini}</span></button>`; };
+    return `<button class="crow ${sel ? 'sel' : ''}" data-track="${esc(c.id)}" data-grp="${esc(c.grp)}" data-q="${esc((c.name + ' ' + f.words.join(' ')).toLowerCase())}"><span class="ct"><b>${sel ? '✓ ' : ''}${esc(c.name)}</b><small>${f.squares} squares · ${esc(f.words.join(' · '))}</small></span><span class="cmini">${f.mini}</span></button>`; };
   return `${cur ? `<div class="chosen">Chosen: <b>${esc(cur.name)}</b></div>` : ''}
     ${list.length ? `<input type="search" id="cq" placeholder="Search courses" value="${esc(ui.courseQ || '')}" autocomplete="off">
     <div class="chips tabs">${tabs.map(([k, t]) => `<button class="chip ${ui.courseTab === k ? 'sel' : ''}" data-tab="${k}">${t}</button>`).join('')}</div>
@@ -599,15 +600,20 @@ function stepOptions(st) {
   <div class="panel"><h2>Weather</h2>
     <label class="toggle"><input type="checkbox" id="wx" ${st.weather ? 'checked' : ''}><span>Weather sections<small>Off by default. Adds random weather, explained in the map key:<br>⏩ Tailwind: draw 5 cards · ⏪ Headwind: draw 3 cards<br>↔ Crosswind: no slipstream · 💧 Wet road: crash if blocked</small></span></label></div>
   ${st.mode === 'real' ? '' : `<div class="panel"><h2>Handicap</h2>
-    <label class="field">Starting fatigue cards per team: <b id="sfv">${st.startFatigue}</b>
-      <input type="range" min="0" max="6" value="${st.startFatigue}" id="sf" style="width:100%"></label></div>`}
-  ${isTour(st) ? `${st.mode === 'real' ? '<p class="hint">Use the same tour points you have been playing with: the end-of-tour bonuses are added after the last stage.</p>' : ''}<div class="panel"><h2>Tour points</h2>
+    <label class="field">Starting fatigue cards per team: <b id="sfv">${clampInt(st.startFatigue, 0, 6, 0)}</b>
+      <input type="range" min="0" max="6" value="${clampInt(st.startFatigue, 0, 6, 0)}" id="sf" style="width:100%"></label></div>`}
+  ${isTour(st) ? `<div class="panel"><h2>Start order for each stage</h2>
+      <label class="toggle"><input type="radio" name="sorder" value="tp" ${st.startOrder !== 'gc' ? 'checked' : ''}><span>Fewest tour points first<small>Teams take turns placing their riders, starting with the team on the fewest tour points.</small></span></label>
+      <label class="toggle"><input type="radio" name="sorder" value="gc" ${st.startOrder === 'gc' ? 'checked' : ''}><span>Reverse overall time<small>The game lines everyone up: the rider furthest behind on the front square's right-hand lane, down to the yellow jersey at the back on the left.</small></span></label>
+      <p class="hint">Stage 1 and time trials always start the usual way.</p></div>
+    ${st.mode === 'real' ? '<p class="hint">Use the same tour points you have been playing with: the end-of-tour bonuses are added after the last stage.</p>' : ''}<div class="panel"><h2>Tour points</h2>
       <p class="hint">Points for each place, separated by commas (e.g. 3,2,1). Use 0 to switch a category off.</p>
       ${SCORE_ROWS.map(([k, label]) => `<label class="field">${label}<input type="text" inputmode="numeric" data-score="${k}" value="${esc(k === 'rest' ? sc.rest : sc[k].join(','))}"></label>`).join('')}
       <button class="mini" id="scoreReset">Back to the standard points</button></div>` : ''}`;
 }
 function bindOptions(st) {
   document.getElementById('wx').onchange = (e) => { st.weather = e.target.checked; };
+  app.querySelectorAll('[name="sorder"]').forEach((el) => el.addEventListener('change', () => { st.startOrder = el.value === 'gc' ? 'gc' : 'tp'; saveSetup(st); }));
   const sf = document.getElementById('sf');
   if (sf) sf.oninput = (e) => { st.startFatigue = +e.target.value; document.getElementById('sfv').textContent = e.target.value; };
   app.querySelectorAll('[data-score]').forEach((el) => el.addEventListener('change', () => {
@@ -623,7 +629,7 @@ function bindOptions(st) {
 // Step 5 (tour): summary of the whole tour before the start
 function stepSummary(st) {
   const list = gtStages(st);
-  const n = st.tourLen || 5;
+  const n = tourLen(st);
   const t = tourTotals(st, list);
   const restAt = E.restDayAfter(t.picked.length || n);
   const restOn = n > 7 || (n === 7 && st.tourRest);
@@ -641,6 +647,7 @@ function stepSummary(st) {
       <tr><td>Time trials</td><td class="num">${t.tt}</td></tr>
       <tr><td>Rest day</td><td class="num">${restOn && t.picked.length > restAt + 1 ? `after stage ${restAt + 1} of ${t.picked.length}` : 'none'}</td></tr>
       <tr><td>Weather</td><td class="num">${st.weather ? 'on' : 'off'}</td></tr>
+      <tr><td>Start order</td><td class="num">${st.startOrder === 'gc' ? 'reverse overall time' : 'fewest tour points first'}</td></tr>
       <tr><td>Teams</td><td class="num">${st.players.map((p) => esc(p.name)).join(', ')}${st.peloton ? ', Peloton' : ''}${st.powerhouse ? ', Powerhouse' : ''}</td></tr>
     </tbody></table></div>
     ${n < 7 ? '<p class="hint">No rest day on tours shorter than 7 stages.</p>' : n === 7 ? `<label class="toggle"><input type="checkbox" id="trest" ${st.tourRest ? 'checked' : ''}><span>Rest day after stage ${restAt + 1}<small>Classification leaders earn tour points; everyone else sheds extra fatigue.</small></span></label>` : `<p class="hint"><b>Rest day after stage ${restAt + 1}</b> (compulsory on tours longer than 7 stages).</p>`}`;
@@ -674,7 +681,7 @@ function buildRealTour(st, rng) {
   const r = realState(st);
   const stages = gtStages(st).filter((c) => (st.tourPick || []).includes(c.id));
   const restAfter = r.rest > r.played ? [r.rest - 1] : [];
-  return E.resumeTour({ players: st.players, peloton: st.peloton, powerhouse: st.powerhouse, weather: st.weather, stages, restAfter, scoring: E.cleanScoring(st.scoring) },
+  return E.resumeTour({ players: st.players, peloton: st.peloton, powerhouse: st.powerhouse, weather: st.weather, stages, restAfter, scoring: E.cleanScoring(st.scoring), startOrder: st.startOrder === 'gc' ? 'gc' : 'tp' },
     { played: r.played, teams: r.tp, riders: r.riders, fatigue: r.fatigue }, rng);
 }
 // Known team and rider ids for this line-up: values read back from the page are matched against these.
@@ -785,7 +792,7 @@ function stepRealSummary(st) {
     <table class="sheet-t"><thead><tr><th>#</th><th>Rider</th><th class="num">Time</th><th class="num">Spr</th><th class="num">Mtn</th></tr></thead><tbody>${gc.map((id, i) => `<tr><td>${i + 1}</td><td>${name(id)} ${jerseyIcon(tr.jerseys[id])}</td><td class="num">${i ? `+${E.formatTime(tr.riders[id].time - lead)}` : E.formatTime(tr.riders[id].time)}</td><td class="num">${tr.riders[id].sprint || '·'}</td><td class="num">${tr.riders[id].mountain || '·'}</td></tr>`).join('')}</tbody></table>
     <h3 class="ptitle">Decks</h3>
     <table class="sheet-t"><tbody>${Object.keys(tr.carry).map((id) => `<tr><td>${name(id)}</td><td class="num">${tr.carry[id].length - tr.carry[id].filter((c) => c === 'F').length} energy + ${tr.carry[id].filter((c) => c === 'F').length} tired</td></tr>`).join('')}</tbody></table>
-    <p class="hint">The team with the fewest tour points places first on the next start grid.</p>`;
+    <p class="hint">${st.startOrder === 'gc' ? 'Next start grid: reverse overall time, with the yellow jersey at the back.' : 'The team with the fewest tour points places first on the next start grid.'}</p>`;
 }
 function bindRealSummary(st) {
   setNext(!tourPickProblems(st, gtStages(st)).length);
@@ -803,7 +810,7 @@ function startRace(st) {
     const stages = list.filter((c) => st.tourPick.includes(c.id));
     const n = stages.length;
     const rest = n > 7 || (n === 7 && st.tourRest);
-    tour = E.newTour({ players: st.players, peloton: st.peloton, powerhouse: st.powerhouse, weather: st.weather, startFatigue: st.startFatigue, stages, restAfter: rest ? [E.restDayAfter(n)] : [], scoring: E.cleanScoring(st.scoring) });
+    tour = E.newTour({ players: st.players, peloton: st.peloton, powerhouse: st.powerhouse, weather: st.weather, startFatigue: st.startFatigue, stages, restAfter: rest ? [E.restDayAfter(n)] : [], scoring: E.cleanScoring(st.scoring), startOrder: st.startOrder === 'gc' ? 'gc' : 'tp' });
     g = E.startStage(tour);
     saveTour();
   } else {
@@ -1331,7 +1338,7 @@ function renderRules() {
   <li><b>Jerseys:</b> yellow for lowest total time, green for most sprint points, polka-dot for most mountain points. A rider wears only one.</li>
   <li><b>Rest day:</b> none under 7 stages, optional at 7, and one compulsory rest day just past halfway on longer tours. Leaders of each classification get 1 tour point; everyone else sheds fatigue again.</li>
   <li><b>End of tour:</b> overall time 3/2/1, best team time 1, sprints 2/1, mountains 2/1. Most tour points wins.</li>
-  <li>The team with the fewest tour points places their riders first on the next start grid.</li>
+  <li><b>Start order</b> (chosen in Race options): either the team with the fewest tour points places their riders first, or the game lines up every rider in reverse overall time, furthest behind on the front right and the yellow jersey at the back left.</li>
   <li><b>Continue a real-life tour:</b> started a tour on the table? Choose it under New race, enter how far you have got, the stages still to ride, each rider's time and points, each team's tour points and the tired cards in each deck, then ride the rest here.</li></ul>
   <h3>Time trials (stages 1 and 10)</h3>
   <p>Everyone starts on the front square and races the clock. Each team chooses its cards and then rides straight away, seeing only its own riders. The others look away. Teams never block each other or give each other slipstream, and any number can share a square. The stage runs until everyone is home.</p>

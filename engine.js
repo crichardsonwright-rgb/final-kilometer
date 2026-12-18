@@ -1601,7 +1601,24 @@ export function startStage(tour, rng = Math.random) {
     const tp = (tid) => (tour.teams[tid] ? teamTP(tour.teams[tid]) : 0);
     placeOrder = hs.sort((a, b) => tp(a) - tp(b) || bestTime(b) - bestTime(a));
   }
-  return newGame({ ...tour.opts, course: def, tourMode: true, carry: tour.carry, placeOrder, jerseys: tour.jerseys, startFatigue: tour.idx ? 0 : tour.opts.startFatigue }, rng);
+  const g = newGame({ ...tour.opts, course: def, tourMode: true, carry: tour.carry, placeOrder, jerseys: tour.jerseys, startFatigue: tour.idx ? 0 : tour.opts.startFatigue }, rng);
+  if (tour.opts.startOrder === 'gc' && tour.idx > 0 && !g.tt) gcGrid(tour, g);
+  return g;
+}
+
+// Start order "reverse overall time": the game places every rider. The rider furthest behind takes the front
+// square's right-hand lane, and so on back down the grid, so the yellow jersey starts at the back on the left.
+function gcGrid(tour, g) {
+  const gc = classification(tour, 'time').filter((id) => g.riders[id]);
+  const rest = Object.keys(g.riders).filter((id) => !gc.includes(id));
+  for (const r of Object.values(g.riders)) { r.pos = -1; r.lane = -1; }
+  for (const id of [...rest, ...gc.reverse()]) {
+    const p = frontmostFreeStart(g);
+    if (p >= 0) place(g, id, p);
+  }
+  g.gcGrid = true;
+  g.placeQueue = [];
+  startRound(g);
 }
 
 const tieOrder = (tour, id) => { const i = tour.lastOrder.indexOf(id); return i < 0 ? 999 : i; };
