@@ -112,7 +112,7 @@ export const TILESET = (() => {
   // Grand Tour: wide finish, roundabouts, sharp corners.
   add('v', 'finish', '-', null, { fin: 'flat', wide: true }); add('V', 'finish', 'uu', null, { fin: 'up', wide: true });
   add('x', 'O', RA_TER, 'L'); add('X', 'O', RA_TER, 'R');
-  add('y', 'O', RA_TER, 'L'); add('Y', 'O', RA_TER, 'R', { guess: true });
+  add('y', 'O', RA_TER, 'L'); add('Y', 'O', RA_TER, 'R');
   add('z', 'Z', '--nnn-', 'L'); add('Z', 'Z', '--nnn-', 'R');
   // Peloton: 3-lane start, breakaway, supply zones, cobbles, bonus tile.
   add('1', 'start', 'ww', null, { gridLanes: 3 }); add('1*', 'start', 'w', null, { gridLanes: 3, grid: 5 });
