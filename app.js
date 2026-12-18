@@ -59,13 +59,16 @@ function autoPick(list, n) {
   for (let i = 0; i < n; i++) out.push(list[Math.round((i * (list.length - 1)) / Math.max(1, n - 1))].id);
   return [...new Set(out)];
 }
+// How many stages the picker wants: the tour length, or what is left of a real-life tour.
+const pickN = (st) => (st.mode === 'real' ? realState(st).total - realState(st).played : st.tourLen || 5);
 function tourPickProblems(st, list) {
-  const n = st.tourLen || 5;
+  const n = pickN(st);
+  const full = st.mode === 'real' ? realState(st).total : n;
   const picked = list.filter((c) => (st.tourPick || []).includes(c.id));
   const out = [];
   if (picked.length !== n) out.push(`Pick ${n} stages (${picked.length} picked).`);
   if (picked.filter((c) => c.tt === 'ttt').length > 1) out.push('Only one team time trial per tour.');
-  if (n !== 21 && picked.filter((c) => c.tt === 'itt').length > 1) out.push('Only one individual time trial, unless it is the full 21 stages.');
+  if (full !== 21 && picked.filter((c) => c.tt === 'itt').length > 1) out.push('Only one individual time trial, unless it is the full 21 stages.');
   return out;
 }
 
@@ -369,8 +372,12 @@ function courseMap(def, w, h) {
 }
 
 // ---------------- New race: one set of choices per screen ----------------
-const STEP_TITLE = { type: 'New race', riders: 'Riders', course: 'Choose a course', stages: 'Pick your stages', options: 'Race options', summary: 'Your tour' };
-const stepsFor = (st) => (st.mode === 'tour' ? ['type', 'riders', 'stages', 'options', 'summary'] : ['type', 'riders', 'course', 'options']);
+const STEP_TITLE = { type: 'New race', riders: 'Riders', course: 'Choose a course', progress: 'Your tour so far', stages: 'Pick your stages', scores: 'Standings', decks: 'Tired cards', options: 'Race options', summary: 'Your tour' };
+const stepTitle = (st, key) => (st.mode === 'real' ? { riders: 'Teams and riders', stages: 'Stages still to ride', summary: 'Ready to ride' }[key] : null) || STEP_TITLE[key];
+const isTour = (st) => st.mode === 'tour' || st.mode === 'real';
+const stepsFor = (st) => (st.mode === 'tour' ? ['type', 'riders', 'stages', 'options', 'summary']
+  : st.mode === 'real' ? ['type', 'riders', 'progress', 'stages', 'scores', 'decks', 'options', 'summary']
+  : ['type', 'riders', 'course', 'options']);
 function saveSetup(st) { try { localStorage.setItem(SETUP_KEY, JSON.stringify(st)); } catch {} }
 const allCourses = (st) => [...packCourses(teamCount(st) >= 5).map((c) => ({ ...c, grp: c.group })), ...myCourses().map((c) => ({ ...c, grp: 'mine' }))];
 const chosenCourse = (st) => allCourses(st).find((c) => c.id === st.trackId);
@@ -382,9 +389,10 @@ function renderSetup() {
   ui.step = i;
   const key = Object.keys(STEP_TITLE).find((k) => k === steps[i]) || 'type';
   const last = i === steps.length - 1;
-  const body = { type: stepType, riders: stepRiders, course: stepCourse, stages: stepStages, options: stepOptions, summary: stepSummary }[key](st);
-  const nextLabel = last ? (st.mode === 'tour' ? 'Start the tour' : 'Go to the start line') : 'Next';
-  app.innerHTML = `${backHeader(STEP_TITLE[key], i ? `STEP ${i + 1} OF ${steps.length}` : '')}
+  const summary = st.mode === 'real' ? stepRealSummary : stepSummary;
+  const body = { type: stepType, riders: stepRiders, course: stepCourse, progress: stepProgress, stages: stepStages, scores: stepScores, decks: stepDecks, options: stepOptions, summary }[key](st);
+  const nextLabel = last ? (st.mode === 'tour' ? 'Start the tour' : st.mode === 'real' ? `Start stage ${realState(st).played + 1}` : 'Go to the start line') : 'Next';
+  app.innerHTML = `${backHeader(stepTitle(st, key), i ? `STEP ${i + 1} OF ${steps.length}` : '')}
     <div class="wiz wiz-${key}">${body}</div>
     ${key === 'type' ? '' : `<div class="wizfoot">${key === 'stages' ? '<div id="tourBar"></div>' : ''}<div class="row"><button class="btn secondary" id="wBack">Back</button><button class="btn" id="wNext">${nextLabel}</button></div></div>`}`;
   bindMenu();
@@ -399,7 +407,7 @@ function renderSetup() {
     saveSetup(st);
     if (last) startRace(st); else go('setup', { setup: st, step: i + 1, carIdx: ui.carIdx });
   };
-  ({ type: bindType, riders: bindRiders, course: bindCourse, stages: bindStages, options: bindOptions, summary: bindSummary })[key](st);
+  ({ type: bindType, riders: bindRiders, course: bindCourse, progress: bindProgress, stages: bindStages, scores: bindScores, decks: bindDecks, options: bindOptions, summary: st.mode === 'real' ? bindRealSummary : bindSummary })[key](st);
 }
 function setNext(ok) { const wn = document.getElementById('wNext'); if (wn) wn.disabled = !ok; }
 
@@ -408,10 +416,11 @@ function stepType(st) {
   const gt = gtStages(st).length;
   return `<p class="hint">What are you racing today?</p>
     <button class="door ${st.mode !== 'tour' ? 'main' : ''}" data-mode="single"><span><b>Single race</b><small>One stage on any course. About 20 to 40 minutes.</small></span><i>›</i></button>
-    <button class="door ${st.mode === 'tour' ? 'main' : ''}" data-mode="tour" ${gt ? '' : 'disabled'}><span><b>Grand Tour</b><small>${gt ? '3 to 21 stages with jerseys, time gaps and tour points.' : 'Load your course pack in Settings first: the tour is built from your stage cards.'}</small></span><i>›</i></button>`;
+    <button class="door ${st.mode === 'tour' ? 'main' : ''}" data-mode="tour" ${gt ? '' : 'disabled'}><span><b>Grand Tour</b><small>${gt ? '3 to 21 stages with jerseys, time gaps and tour points.' : 'Load your course pack in Settings first: the tour is built from your stage cards.'}</small></span><i>›</i></button>
+    <button class="door ${st.mode === 'real' ? 'main' : ''}" data-mode="real" ${gt ? '' : 'disabled'}><span><b>Continue a real-life tour</b><small>${gt ? 'Carry on a Grand Tour you have been playing on the table: enter the standings, tired cards and specialists, then ride the rest here.' : 'Needs your course pack too.'}</small></span><i>›</i></button>`;
 }
 function bindType(st) {
-  app.querySelectorAll('[data-mode]').forEach((el) => el.addEventListener('click', () => { st.mode = el.dataset.mode === 'tour' ? 'tour' : 'single'; saveSetup(st); go('setup', { setup: st, step: 1 }); }));
+  app.querySelectorAll('[data-mode]').forEach((el) => el.addEventListener('click', () => { st.mode = el.dataset.mode === 'tour' ? 'tour' : el.dataset.mode === 'real' ? 'real' : 'single'; saveSetup(st); go('setup', { setup: st, step: 1 }); }));
 }
 
 // Step 2: players, colours, specialists and computer teams
@@ -423,7 +432,7 @@ function stepRiders(st) {
   const archSel = (i, type) => { const info = archInfo(i, type);
     return `<label class="arch"><span>${RIDER_NAME[type]}</span><select data-arch="${i}:${type}">${E.ARCHETYPES[type].map((x) => { const full = x.id !== 'std' && x.id !== info.id && takenBy(type, x.id, i) >= copies; return `<option value="${x.id}" ${x.id === info.id ? 'selected' : ''} ${full ? 'disabled' : ''}>${esc(x.name)}${full ? ' (taken)' : ''}</option>`; }).join('')}</select><small>${esc(info.blurb)}</small></label>`; };
   ui.specOpen ||= {};
-  return `<div class="panel"><h2>Players (pass the phone)</h2>
+  return `${st.mode === 'real' ? '<p class="hint">Set up the same teams as on the table: one player per team, the computer teams you are racing against, and the specialists each rider has.</p>' : ''}<div class="panel"><h2>Players (pass the phone)</h2>
     ${st.players.map((p, i) => `<div class="field player"><input type="text" data-name="${i}" value="${esc(p.name)}" maxlength="14" aria-label="Player ${i + 1} name">
       <div class="swatches">${E.COLORS.map((c) => `<button class="swatch ${p.color === c.id ? 'sel' : ''}" data-color="${i}:${c.id}" style="background:${c.hex}" ${usedColors(i).has(c.id) ? 'disabled' : ''} aria-label="${c.name}"></button>`).join('')}</div>
       <details class="specs" data-spec="${i}" ${ui.specOpen[i] ? 'open' : ''}><summary>Specialists: <b>${esc(archInfo(i, 'R').name)}</b> · <b>${esc(archInfo(i, 'S').name)}</b></summary><div class="archs">${archSel(i, 'R')}${archSel(i, 'S')}</div></details></div>`).join('')}
@@ -513,11 +522,12 @@ function coursePreview(st, c) {
 function stepStages(st) {
   const list = gtStages(st);
   if (!list.length) return '<p class="hint">Load your course pack in Settings first: the tour is built from your Grand Tour stage cards.</p>';
-  const n = st.tourLen || 5;
-  if (!st.tourPick || !st.tourPick.every((id) => list.some((c) => c.id === id))) st.tourPick = autoPick(list, n);
+  const n = pickN(st);
+  const real = st.mode === 'real';
+  if (!st.tourPick || !st.tourPick.every((id) => list.some((c) => c.id === id))) st.tourPick = real ? realDefaultPick(st, list) : autoPick(list, n);
   const tag = (x) => [x.tt === 'ttt' ? 'Team time trial' : x.tt === 'itt' ? 'Time trial' : '', x.extended ? 'Extended' : '', x.summit ? 'Summit finish' : ''].filter(Boolean).join(' · ');
-  return `<div class="lenrow"><span>Stages</span><div class="chips">${TOUR_LENGTHS.map((k) => `<button class="chip ${n === k ? 'sel' : ''}" data-tlen="${k}">${k}</button>`).join('')}</div></div>
-    <div class="row"><button class="mini" id="tpAuto">Pick for me</button><button class="mini" id="tpClear">Clear</button></div>
+  return `${real ? `<p class="hint">Tick the ${n} stage${n === 1 ? '' : 's'} you still have to ride (stages ${realState(st).played + 1} to ${realState(st).total}). They are ridden in stage-card order.</p>` : `<div class="lenrow"><span>Stages</span><div class="chips">${TOUR_LENGTHS.map((k) => `<button class="chip ${n === k ? 'sel' : ''}" data-tlen="${k}">${k}</button>`).join('')}</div></div>`}
+    <div class="row"><button class="mini" id="tpAuto">${real ? 'Last stages in the pack' : 'Pick for me'}</button><button class="mini" id="tpClear">Clear</button></div>
     <div class="carwrap"><button class="carnav" data-dir="-1" aria-label="Previous stage">‹</button>
     <div class="carousel" id="car">${list.map((c, k) => { const x = courseFacts(c); const on = st.tourPick.includes(c.id); return `<div class="scard ${on ? 'on' : ''}" data-k="${k}" data-id="${esc(c.id)}">
       <div class="shead"><b>Stage ${esc(c.stage ?? c.name)}</b><small>${k + 1} of ${list.length}</small></div>
@@ -538,7 +548,7 @@ function bindStages(st) {
   const list = gtStages(st);
   if (!list.length) { setNext(false); return; }
   const car = document.getElementById('car');
-  const n = () => st.tourLen || 5;
+  const n = () => pickN(st);
   const bar = () => {
     const t = tourTotals(st, list);
     const probs = tourPickProblems(st, list);
@@ -574,7 +584,7 @@ function bindStages(st) {
   car.addEventListener('keydown', (e) => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); goCard((ui.carIdx || 0) + (e.key === 'ArrowLeft' ? -1 : 1)); } });
   car.tabIndex = 0;
   app.querySelectorAll('[data-tlen]').forEach((el) => el.addEventListener('click', () => { st.tourLen = TOUR_LENGTHS.find((n) => n === +el.dataset.tlen) || 5; st.tourPick = autoPick(list, st.tourLen); saveSetup(st); renderSetup(); }));
-  document.getElementById('tpAuto').onclick = () => { st.tourPick = autoPick(list, n()); saveSetup(st); renderSetup(); };
+  document.getElementById('tpAuto').onclick = () => { st.tourPick = st.mode === 'real' ? realDefaultPick(st, list) : autoPick(list, n()); saveSetup(st); renderSetup(); };
   document.getElementById('tpClear').onclick = () => { st.tourPick = []; saveSetup(st); renderSetup(); };
   goCard(ui.carIdx || 0, false);
   bar();
@@ -584,21 +594,22 @@ function bindStages(st) {
 const SCORE_ROWS = [['podium', 'Stage podium (1st, 2nd, 3rd…)'], ['rest', 'Rest day: each classification leader'], ['gc', 'End: overall time (yellow)'], ['team', 'End: best team time'], ['sprint', 'End: sprint classification (green)'], ['mountain', 'End: mountain classification (polka dot)']];
 function stepOptions(st) {
   const sc = E.cleanScoring(st.scoring);
-  const cur = st.mode !== 'tour' && chosenCourse(st);
+  const cur = !isTour(st) && chosenCourse(st);
   return `${cur ? `<div class="chosen">Racing <b>${esc(cur.name)}</b> · ${st.players.map((p) => esc(p.name)).join(', ')}${st.peloton ? ' + Peloton' : ''}${st.powerhouse ? ' + Powerhouse' : ''}</div>` : ''}
   <div class="panel"><h2>Weather</h2>
     <label class="toggle"><input type="checkbox" id="wx" ${st.weather ? 'checked' : ''}><span>Weather sections<small>Off by default. Adds random weather, explained in the map key:<br>⏩ Tailwind: draw 5 cards · ⏪ Headwind: draw 3 cards<br>↔ Crosswind: no slipstream · 💧 Wet road: crash if blocked</small></span></label></div>
-  <div class="panel"><h2>Handicap</h2>
+  ${st.mode === 'real' ? '' : `<div class="panel"><h2>Handicap</h2>
     <label class="field">Starting fatigue cards per team: <b id="sfv">${st.startFatigue}</b>
-      <input type="range" min="0" max="6" value="${st.startFatigue}" id="sf" style="width:100%"></label></div>
-  ${st.mode === 'tour' ? `<div class="panel"><h2>Tour points</h2>
+      <input type="range" min="0" max="6" value="${st.startFatigue}" id="sf" style="width:100%"></label></div>`}
+  ${isTour(st) ? `${st.mode === 'real' ? '<p class="hint">Use the same tour points you have been playing with: the end-of-tour bonuses are added after the last stage.</p>' : ''}<div class="panel"><h2>Tour points</h2>
       <p class="hint">Points for each place, separated by commas (e.g. 3,2,1). Use 0 to switch a category off.</p>
       ${SCORE_ROWS.map(([k, label]) => `<label class="field">${label}<input type="text" inputmode="numeric" data-score="${k}" value="${esc(k === 'rest' ? sc.rest : sc[k].join(','))}"></label>`).join('')}
       <button class="mini" id="scoreReset">Back to the standard points</button></div>` : ''}`;
 }
 function bindOptions(st) {
   document.getElementById('wx').onchange = (e) => { st.weather = e.target.checked; };
-  document.getElementById('sf').oninput = (e) => { st.startFatigue = +e.target.value; document.getElementById('sfv').textContent = e.target.value; };
+  const sf = document.getElementById('sf');
+  if (sf) sf.oninput = (e) => { st.startFatigue = +e.target.value; document.getElementById('sfv').textContent = e.target.value; };
   app.querySelectorAll('[data-score]').forEach((el) => el.addEventListener('change', () => {
     const k = el.dataset.score;
     const vals = el.value.split(/[,\s]+/).filter(Boolean).map(Number);
@@ -606,7 +617,7 @@ function bindOptions(st) {
     el.value = k === 'rest' ? st.scoring.rest : st.scoring[k].join(',');
   }));
   const r = document.getElementById('scoreReset'); if (r) r.onclick = () => { st.scoring = null; renderSetup(); };
-  if (st.mode !== 'tour') setNext(!!chosenCourse(st));
+  if (!isTour(st)) setNext(!!chosenCourse(st));
 }
 
 // Step 5 (tour): summary of the whole tour before the start
@@ -642,8 +653,151 @@ function bindSummary(st) {
   app.querySelectorAll('[data-goto]').forEach((el) => el.addEventListener('click', () => go('setup', { setup: st, step: stepsFor(st).indexOf('stages'), carIdx: +el.dataset.goto })));
 }
 
+// ---------- Continue a real-life tour ----------
+const clampInt = (v, lo, hi, def) => (Number.isFinite(+v) && v !== '' && v != null ? Math.max(lo, Math.min(hi, Math.floor(+v))) : def);
+function realState(st) {
+  const r = (st.real && typeof st.real === 'object' ? st.real : (st.real = {}));
+  r.total = clampInt(r.total, 2, 21, 21);
+  r.played = clampInt(r.played, 1, r.total - 1, 1);
+  const defRest = r.total > 7 ? E.restDayAfter(r.total) + 1 : 0;
+  r.rest = clampInt(r.rest, 0, r.total - 1, defRest);
+  for (const k of ['tp', 'riders', 'fatigue']) if (!r[k] || typeof r[k] !== 'object') r[k] = {};
+  return r;
+}
+// Default stages still to ride: the pack's stages after the ones already played, spread out if there are more.
+function realDefaultPick(st, list) {
+  const r = realState(st);
+  const after = list.filter((c) => (c.stage ?? 0) > r.played);
+  return autoPick(after.length >= r.total - r.played ? after : list, r.total - r.played);
+}
+function buildRealTour(st, rng) {
+  const r = realState(st);
+  const stages = gtStages(st).filter((c) => (st.tourPick || []).includes(c.id));
+  const restAfter = r.rest > r.played ? [r.rest - 1] : [];
+  return E.resumeTour({ players: st.players, peloton: st.peloton, powerhouse: st.powerhouse, weather: st.weather, stages, restAfter, scoring: E.cleanScoring(st.scoring) },
+    { played: r.played, teams: r.tp, riders: r.riders, fatigue: r.fatigue }, rng);
+}
+// Known team and rider ids for this line-up: values read back from the page are matched against these.
+const knownTeam = (st, v) => E.tourTeams(st).map((t) => t.id).find((id) => id === v);
+const knownRider = (st, v) => E.tourTeams(st).flatMap((t) => [`${t.id}-R`, `${t.id}-S`]).find((id) => id === v);
+const stepper = (key, val, lo, hi, label) => `<div class="stepper" data-stepper="${key}"><button class="mini" data-d="-1" ${val <= lo ? 'disabled' : ''} aria-label="Fewer ${label}">−</button><b>${val}</b><button class="mini" data-d="1" ${val >= hi ? 'disabled' : ''} aria-label="More ${label}">+</button></div>`;
+function bindSteppers(onChange) {
+  app.querySelectorAll('[data-stepper]').forEach((el) => el.querySelectorAll('[data-d]').forEach((b) => b.addEventListener('click', () => onChange(el.dataset.stepper, b.dataset.d === '1' ? 1 : -1))));
+}
+
+// Real-life tour, step 3: how long the tour is and how far you have got
+function stepProgress(st) {
+  const r = realState(st);
+  const restOpts = Array.from({ length: r.total - 1 }, (_, k) => k + 1);
+  return `<div class="panel"><h2>Your tour</h2>
+      <div class="srow"><span>Stages in the whole tour</span>${stepper('total', r.total, 2, 21, 'stages')}</div>
+      <div class="chips">${TOUR_LENGTHS.map((k) => `<button class="chip ${r.total === k ? 'sel' : ''}" data-total="${k}">${k}</button>`).join('')}</div>
+      <div class="srow"><span>Stages already ridden on the table</span>${stepper('played', r.played, 1, r.total - 1, 'stages ridden')}</div>
+      <p class="bigline">Next up: <b>stage ${r.played + 1} of ${r.total}</b> · ${r.total - r.played} to ride here</p></div>
+    <div class="panel"><h2>Rest day</h2>
+      <label class="field">The rest day comes after stage
+        <select id="realRest"><option value="0" ${r.rest ? '' : 'selected'}>No rest day</option>${restOpts.map((k) => `<option value="${k}" ${r.rest === k ? 'selected' : ''}>${k}${k <= r.played ? ' (already had it)' : ''}</option>`).join('')}</select></label>
+      <p class="hint">${r.rest && r.rest <= r.played ? 'You have already had the rest day, so its points and fatigue are in the numbers you enter next.' : r.rest ? `On the rest day after stage ${r.rest} the classification leaders earn tour points and everyone else sheds extra fatigue.` : 'No rest day still to come.'}</p></div>`;
+}
+function bindProgress(st) {
+  const r = realState(st);
+  const changed = () => { realState(st); st.tourPick = realDefaultPick(st, gtStages(st)); ui.carIdx = 0; saveSetup(st); renderSetup(); };
+  bindSteppers((k, d) => { if (k !== 'total' && k !== 'played') return; if (k === 'total') { r.total += d; r.rest = undefined; } else r.played += d; changed(); });
+  app.querySelectorAll('[data-total]').forEach((el) => el.addEventListener('click', () => { r.total = TOUR_LENGTHS.find((n) => n === +el.dataset.total) || 21; r.rest = undefined; changed(); }));
+  document.getElementById('realRest').onchange = (e) => { r.rest = Array.from({ length: r.total }, (_, k) => k).find((k) => k === +e.target.value) ?? 0; saveSetup(st); renderSetup(); };
+}
+
+// Real-life tour, step 5: tour points, times and points after the last stage ridden
+function stepScores(st) {
+  const r = realState(st);
+  const teams = E.tourTeams(st);
+  const rider = (t, type) => {
+    const id = `${t.id}-${type}`;
+    const x = r.riders[id] || {};
+    const time = clampInt(x.time, 0, 99 * 3600, 0);
+    const num = (f, v, label, extra = '') => `<input type="number" inputmode="numeric" min="0" ${extra} data-sc="${id}:${f}" value="${v}" aria-label="${esc(t.name)} ${RIDER_NAME[type]} ${label}">`;
+    return `<div class="scrow"><span>${RIDER_NAME[type]}</span><span class="tm">${num('min', Math.floor(time / 60), 'minutes')}<i>:</i>${num('sec', String(time % 60).padStart(2, '0'), 'seconds', 'max="59"')}</span>${num('sprint', clampInt(x.sprint, 0, 999, 0), 'sprint points')}${num('mountain', clampInt(x.mountain, 0, 999, 0), 'mountain points')}</div>`;
+  };
+  return `<p class="hint">Copy these from your score sheet after stage ${r.played}. For times you can enter each rider's total time, or the gap behind the leader (leader 0:00): only the differences count.</p>
+    ${teams.map((t) => `<div class="panel"><h2><span class="dot" style="background:${colorHex(t.color)}"></span>${esc(t.name)}</h2>
+      <label class="srow"><span>Tour points so far</span><input type="number" inputmode="numeric" min="0" data-tp="${t.id}" value="${clampInt(r.tp[t.id], 0, 999, 0)}" aria-label="${esc(t.name)} tour points"></label>
+      <div class="scrow head"><span></span><span class="tm">Time (min:sec)</span><span>Sprint</span><span>Mtn</span></div>
+      ${rider(t, 'R')}${rider(t, 'S')}</div>`).join('')}
+    <div class="box" id="jerseyPreview"></div>`;
+}
+function bindScores(st) {
+  const r = realState(st);
+  const preview = () => {
+    const tr = buildRealTour(st, () => 0.5);
+    const name = (id) => { const t = tr.teams[id.replace(/-[RS]$/, '')]; return `<span class="dot" style="background:${colorHex(t.color)}"></span>${esc(t.name.replace(' (bot)', ''))} ${RIDER_NAME[id.slice(-1)]}`; };
+    document.getElementById('jerseyPreview').innerHTML = `<b>Jerseys from these numbers</b>${Object.entries(tr.jerseys).map(([id, j]) => `<div>${jerseyIcon(j)} ${JERSEY_NAME[j]}: ${name(id)}</div>`).join('')}`;
+  };
+  app.querySelectorAll('[data-sc]').forEach((el) => el.addEventListener('input', () => {
+    const [rid, fld] = el.dataset.sc.split(':');
+    const id = knownRider(st, rid); const f = ['min', 'sec', 'sprint', 'mountain'].find((k) => k === fld);
+    if (!id || !f) return;
+    const x = (r.riders[id] ||= {});
+    const v = clampInt(el.value, 0, f === 'sec' ? 59 : 999, 0);
+    if (f === 'min' || f === 'sec') { const t = clampInt(x.time, 0, 99 * 3600, 0); x.time = f === 'min' ? v * 60 + (t % 60) : Math.floor(t / 60) * 60 + v; }
+    else x[f] = v;
+    saveSetup(st); preview();
+  }));
+  app.querySelectorAll('[data-tp]').forEach((el) => el.addEventListener('input', () => { const id = knownTeam(st, el.dataset.tp); if (id) { r.tp[id] = clampInt(el.value, 0, 999, 0); saveSetup(st); } }));
+  preview();
+}
+
+// Real-life tour, step 6: tired cards each human rider carries into the next stage
+function stepDecks(st) {
+  const r = realState(st);
+  const bots = E.tourTeams(st).filter((t) => t.kind !== 'human');
+  return `<p class="hint">Count the tired cards in each rider's deck after the clean-up at the end of stage ${r.played}${r.rest && r.rest === r.played ? ' and the rest day' : ''}. The rest of each deck is rebuilt from the rider's specialist cards.</p>
+    ${E.tourTeams(st).filter((t) => t.kind === 'human').map((t, i) => `<div class="panel"><h2><span class="dot" style="background:${colorHex(t.color)}"></span>${esc(t.name)}</h2>
+      ${['R', 'S'].map((type) => { const id = `${t.id}-${type}`; const n = clampInt(r.fatigue[id], 0, 60, 0); const a = E.ARCHETYPES[type].find((x) => x.id === (st.players[i].arch || {})[type]) || E.ARCHETYPES[type][0]; const deck = E.buildDeck(type, a.id).length;
+        return `<div class="srow"><span><b>${RIDER_NAME[type]}</b><small>${esc(a.name)} · ${deck} energy + ${n} tired</small></span>${stepper(id, n, 0, 60, 'tired cards')}</div>`; }).join('')}</div>`).join('')}
+    ${bots.length ? `<p class="hint">${bots.map((t) => esc(t.name.replace(' (bot)', ''))).join(' and ')} ${bots.length > 1 ? 'never tire, so there is nothing to count for them' : 'never tires, so there is nothing to count for it'}.</p>` : ''}`;
+}
+function bindDecks(st) {
+  const r = realState(st);
+  bindSteppers((key, d) => { const id = knownRider(st, key); if (!id) return; r.fatigue[id] = clampInt((r.fatigue[id] || 0) + d, 0, 60, 0); saveSetup(st); renderSetup(); });
+}
+
+// Real-life tour, last step: check everything before carrying on
+function stepRealSummary(st) {
+  const r = realState(st);
+  const list = gtStages(st);
+  const probs = tourPickProblems(st, list);
+  const tr = buildRealTour(st, () => 0.5);
+  const gc = E.classification(tr, 'time');
+  const lead = gc.length ? tr.riders[gc[0]].time : 0;
+  const name = (id) => { const t = tr.teams[id.replace(/-[RS]$/, '')]; return `<span class="dot" style="background:${colorHex(t.color)}"></span>${esc(t.name.replace(' (bot)', ''))} ${RIDER_NAME[id.slice(-1)]}`; };
+  const picked = list.filter((c) => (st.tourPick || []).includes(c.id));
+  const teams = E.tourRanking(tr);
+  return `${probs.length ? `<p class="warn">${probs.map(esc).join('<br>')} Go back to Stages still to ride.</p>` : ''}
+    <div class="box tourtot"><table class="sheet-t"><tbody>
+      <tr><td>Next stage</td><td class="num">${r.played + 1} of ${r.total}</td></tr>
+      <tr><td>Still to ride</td><td class="num">${picked.map((c) => esc(c.stage ?? c.name)).join(', ') || 'none picked'}</td></tr>
+      <tr><td>Rest day</td><td class="num">${r.rest ? (r.rest <= r.played ? `after stage ${r.rest} (done)` : `after stage ${r.rest}`) : 'none'}</td></tr>
+      <tr><td>Weather</td><td class="num">${st.weather ? 'on' : 'off'}</td></tr>
+    </tbody></table></div>
+    <h3 class="ptitle">Tour points</h3>
+    <table class="sheet-t"><tbody>${teams.map((tid) => `<tr><td><span class="dot" style="background:${colorHex(tr.teams[tid].color)}"></span>${esc(tr.teams[tid].name)}</td><td class="num"><b>${E.teamTP(tr.teams[tid])}</b></td></tr>`).join('')}</tbody></table>
+    <h3 class="ptitle">Overall time</h3>
+    <table class="sheet-t"><thead><tr><th>#</th><th>Rider</th><th class="num">Time</th><th class="num">Spr</th><th class="num">Mtn</th></tr></thead><tbody>${gc.map((id, i) => `<tr><td>${i + 1}</td><td>${name(id)} ${jerseyIcon(tr.jerseys[id])}</td><td class="num">${i ? `+${E.formatTime(tr.riders[id].time - lead)}` : E.formatTime(tr.riders[id].time)}</td><td class="num">${tr.riders[id].sprint || '·'}</td><td class="num">${tr.riders[id].mountain || '·'}</td></tr>`).join('')}</tbody></table>
+    <h3 class="ptitle">Decks</h3>
+    <table class="sheet-t"><tbody>${Object.keys(tr.carry).map((id) => `<tr><td>${name(id)}</td><td class="num">${tr.carry[id].length - tr.carry[id].filter((c) => c === 'F').length} energy + ${tr.carry[id].filter((c) => c === 'F').length} tired</td></tr>`).join('')}</tbody></table>
+    <p class="hint">The team with the fewest tour points places first on the next start grid.</p>`;
+}
+function bindRealSummary(st) {
+  setNext(!tourPickProblems(st, gtStages(st)).length);
+}
+
 function startRace(st) {
-  if (st.mode === 'tour') {
+  if (st.mode === 'real') {
+    if (tourPickProblems(st, gtStages(st)).length) { renderSetup(); return; }
+    tour = buildRealTour(st);
+    g = E.startStage(tour);
+    saveTour();
+  } else if (st.mode === 'tour') {
     const list = gtStages(st);
     if (tourPickProblems(st, list).length) { renderSetup(); return; }
     const stages = list.filter((c) => st.tourPick.includes(c.id));
@@ -1055,6 +1209,7 @@ const tName = (tid) => tour.teams[tid]?.name || tid;
 const tDot = (tid) => `<span class="dot" style="background:${colorHex(tour.teams[tid]?.color)}"></span>`;
 const rName = (id) => `${tDot(id.replace(/-[RS]$/, ''))}${esc(tName(id.replace(/-[RS]$/, '')).replace(' (bot)', ''))} ${id.endsWith('-R') ? 'R' : 'S'}`;
 
+const earlierLabel = () => (tour.resumed > 1 ? `S1–${tour.resumed}` : 'S1');
 function tourSheetHtml() {
   const stagesN = tour.opts.stages.length;
   const gc = E.classification(tour, 'time');
@@ -1062,14 +1217,14 @@ function tourSheetHtml() {
   const ranking = E.tourRanking(tour);
   const cls = (key, label, fmt) => { const ids = E.classification(tour, key); return `<h3>${label}</h3>${ids.length ? `<table class="sheet-t"><tbody>${ids.map((id, i) => `<tr><td>${i + 1}</td><td>${rName(id)} ${jerseyIcon(tour.jerseys[id])}</td><td class="num">${fmt(id)}</td></tr>`).join('')}</tbody></table>` : '<p class="hint">No points yet.</p>'}`; };
   return `<h2 class="ptitle">Tour sheet · after stage ${tour.idx} of ${stagesN}</h2>
-    <table class="sheet-t"><thead><tr><th></th><th>Team</th>${tour.history.map((h) => `<th class="num">S${h.stage}</th>`).join('')}<th class="num">Rest</th>${tour.done ? '<th class="num">Bonus</th>' : ''}<th class="num">TP</th></tr></thead>
-    <tbody>${ranking.map((tid) => { const tm = tour.teams[tid]; return `<tr><td>${tDot(tid)}</td><td>${esc(tm.name)}</td>${tour.history.map((h) => `<td class="num">${h.rows.filter((r) => r.team === tid).reduce((a, r) => a + r.podium, 0) || '·'}</td>`).join('')}<td class="num">${tm.rest || '·'}</td>${tour.done ? `<td class="num">${tm.bonus || '·'}</td>` : ''}<td class="num"><b>${E.teamTP(tm)}</b></td></tr>`; }).join('')}</tbody></table>
+    <table class="sheet-t"><thead><tr><th></th><th>Team</th>${tour.resumed ? `<th class="num">${earlierLabel()}</th>` : ''}${tour.history.map((h) => `<th class="num">S${h.stage}</th>`).join('')}<th class="num">Rest</th>${tour.done ? '<th class="num">Bonus</th>' : ''}<th class="num">TP</th></tr></thead>
+    <tbody>${ranking.map((tid) => { const tm = tour.teams[tid]; return `<tr><td>${tDot(tid)}</td><td>${esc(tm.name)}</td>${tour.resumed ? `<td class="num">${tm.prior || '·'}</td>` : ''}${tour.history.map((h) => `<td class="num">${h.rows.filter((r) => r.team === tid).reduce((a, r) => a + r.podium, 0) || '·'}</td>`).join('')}<td class="num">${tm.rest || '·'}</td>${tour.done ? `<td class="num">${tm.bonus || '·'}</td>` : ''}<td class="num"><b>${E.teamTP(tm)}</b></td></tr>`; }).join('')}</tbody></table>
     ${cls('time', 'Overall time', (id) => (id === gc[0] ? E.formatTime(tour.riders[id].time) : `+${E.formatTime(tour.riders[id].time - lead)}`))}
     ${cls('sprint', 'Sprint points', (id) => tour.riders[id].sprint)}
     ${cls('mountain', 'Mountain points', (id) => tour.riders[id].mountain)}
     <h3>Rider sheets</h3>
-    <table class="sheet-t"><thead><tr><th>Rider</th>${tour.history.map((h) => `<th class="num">S${h.stage}</th>`).join('')}<th class="num">Total</th></tr></thead>
-    <tbody>${Object.keys(tour.riders).map((id) => `<tr><td>${rName(id)}</td>${tour.riders[id].stages.map((t) => `<td class="num">${E.formatTime(t)}</td>`).join('')}<td class="num"><b>${E.formatTime(tour.riders[id].time)}</b></td></tr>`).join('')}</tbody></table>`;
+    <table class="sheet-t"><thead><tr><th>Rider</th>${tour.resumed ? `<th class="num">${earlierLabel()}</th>` : ''}${tour.history.map((h) => `<th class="num">S${h.stage}</th>`).join('')}<th class="num">Total</th></tr></thead>
+    <tbody>${Object.keys(tour.riders).map((id) => `<tr><td>${rName(id)}</td>${tour.resumed ? `<td class="num">${E.formatTime(tour.riders[id].prior || 0)}</td>` : ''}${tour.riders[id].stages.map((t) => `<td class="num">${E.formatTime(t)}</td>`).join('')}<td class="num"><b>${E.formatTime(tour.riders[id].time)}</b></td></tr>`).join('')}</tbody></table>`;
 }
 
 function renderStageResults() {
@@ -1110,8 +1265,8 @@ function renderTourFinal() {
   app.innerHTML = `${header('Tour complete', 'FINAL')}
     <div class="wintitle">${esc(w.name)} wins the tour!</div>
     <div class="winsub">${E.teamTP(w)} TOUR POINTS · ${tour.opts.stages.length} STAGES</div>
-    <table class="sheet-t big"><thead><tr><th>#</th><th>Team</th><th class="num">Podiums</th><th class="num">Rest</th><th class="num">Bonus</th><th class="num">TP</th></tr></thead>
-    <tbody>${ranking.map((tid, i) => { const tm = tour.teams[tid]; return `<tr><td>${i + 1}</td><td>${tDot(tid)}${esc(tm.name)}</td><td class="num">${tm.podium}</td><td class="num">${tm.rest}</td><td class="num">${tm.bonus}</td><td class="num"><b>${E.teamTP(tm)}</b></td></tr>`; }).join('')}</tbody></table>
+    <table class="sheet-t big"><thead><tr><th>#</th><th>Team</th>${tour.resumed ? `<th class="num">${earlierLabel()}</th>` : ''}<th class="num">Podiums</th><th class="num">Rest</th><th class="num">Bonus</th><th class="num">TP</th></tr></thead>
+    <tbody>${ranking.map((tid, i) => { const tm = tour.teams[tid]; return `<tr><td>${i + 1}</td><td>${tDot(tid)}${esc(tm.name)}</td>${tour.resumed ? `<td class="num">${tm.prior || 0}</td>` : ''}<td class="num">${tm.podium}</td><td class="num">${tm.rest}</td><td class="num">${tm.bonus}</td><td class="num"><b>${E.teamTP(tm)}</b></td></tr>`; }).join('')}</tbody></table>
     <h3 class="ptitle">End-of-tour bonuses</h3>
     <ul class="bonus">${(tour.bonus || []).map((b) => `<li>${b.rider ? rName(b.rider) : `${tDot(b.team)}${esc(tName(b.team))}`}: +${b.tp} TP, ${esc(b.why.toLowerCase())}</li>`).join('')}</ul>
     <button class="btn" id="newTour">New tour</button>
@@ -1176,7 +1331,8 @@ function renderRules() {
   <li><b>Jerseys:</b> yellow for lowest total time, green for most sprint points, polka-dot for most mountain points. A rider wears only one.</li>
   <li><b>Rest day:</b> none under 7 stages, optional at 7, and one compulsory rest day just past halfway on longer tours. Leaders of each classification get 1 tour point; everyone else sheds fatigue again.</li>
   <li><b>End of tour:</b> overall time 3/2/1, best team time 1, sprints 2/1, mountains 2/1. Most tour points wins.</li>
-  <li>The team with the fewest tour points places their riders first on the next start grid.</li></ul>
+  <li>The team with the fewest tour points places their riders first on the next start grid.</li>
+  <li><b>Continue a real-life tour:</b> started a tour on the table? Choose it under New race, enter how far you have got, the stages still to ride, each rider's time and points, each team's tour points and the tired cards in each deck, then ride the rest here.</li></ul>
   <h3>Time trials (stages 1 and 10)</h3>
   <p>Everyone starts on the front square and races the clock. Each team chooses its cards and then rides straight away, seeing only its own riders. The others look away. Teams never block each other or give each other slipstream, and any number can share a square. The stage runs until everyone is home.</p>
   <ul><li><b>Team time trial:</b> teammates still slipstream and block each other, and a rider with open road ahead gets an exhaustion card. Both riders take the time of the slower one, and each team can win only one podium place.</li>

@@ -305,3 +305,21 @@ input[type=search] { width: 100%; font: inherit; font-size: 16px; padding: 10px 
 .stagepick small { font-size: 11px; color: var(--muted); }
 .stagepick.sel { background: var(--ink); border-color: var(--ink); color: var(--paper); }
 .stagepick.sel small { color: #d9ccb0; }
+/* Continue a real-life tour */
+.srow { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 8px 0; font-weight: 700; font-size: 15px; }
+.srow > span small { display: block; font-weight: 400; color: var(--muted); font-size: 13px; }
+.srow input[type=number] { width: 78px; flex: 0 0 auto; }
+.stepper { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
+.stepper .mini { min-width: 40px; min-height: 38px; font-size: 18px; }
+.stepper b { min-width: 30px; text-align: center; font-size: 18px; }
+.bigline { margin: 8px 0 0; font-size: 15px; }
+.wiz-progress select { display: block; width: 100%; margin-top: 4px; font: inherit; font-size: 16px; padding: 9px 8px; border: 2px solid var(--ink); border-radius: 4px; background: #fbf5e7; color: var(--ink); }
+.wiz input[type=number] { font: inherit; font-size: 16px; padding: 8px 4px; border: 2px solid var(--ink); border-radius: 4px; background: #fbf5e7; color: var(--ink); text-align: center; min-width: 0; -moz-appearance: textfield; }
+.wiz input[type=number]::-webkit-inner-spin-button, .wiz input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+.scrow { display: grid; grid-template-columns: 1fr 112px 52px 52px; gap: 6px; align-items: center; margin: 6px 0; font-size: 14px; font-weight: 700; }
+.scrow.head { font-size: 11px; letter-spacing: 1px; text-transform: uppercase; color: var(--muted); margin-bottom: 0; text-align: center; }
+.scrow.head > span:first-child { text-align: left; }
+.scrow .tm { display: flex; align-items: center; gap: 2px; }
+.scrow .tm input { width: 50%; }
+.scrow .tm i { font-style: normal; }
+.scrow.head .tm { display: block; }
