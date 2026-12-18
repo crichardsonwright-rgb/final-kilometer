@@ -1596,6 +1596,12 @@ function tileSquares(i) {
 }
 
 window.addEventListener('resize', () => { if (document.getElementById('board') && ui.screen !== 'reveal' && ui.screen !== 'editor') render(); });
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
+if ('serviceWorker' in navigator) {
+  // When an update has been downloaded and takes over, reload once so the new version shows straight away (not mid-race).
+  const hadController = !!navigator.serviceWorker.controller;
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController && !reloaded && !g) { reloaded = true; location.reload(); } });
+  navigator.serviceWorker.register('./sw.js').then((reg) => reg.update()).catch(() => {});
+}
 
 render();
