@@ -35,11 +35,14 @@ export const SHAPES = {
   G: { n: 2, deg: 45, label: 'Gentle curve' },
   T: { n: 2, deg: 90, label: 'Tight curve' },
   O: { n: 8, deg: 90, label: 'Roundabout' },
+  Z: { n: 6, deg: 180, label: 'Sharp corners' },
+  start: { n: 2, deg: 0, label: 'Start' },
+  finish: { n: 1, deg: 0, label: 'Finish' },
 };
 // Roundabout: 3 two-lane squares (the last is the fork), then the split: inner lane 3 squares, outer lane 5.
 export const RA_TER = 'eefooooo';
 // Terrain letters: - flat, u climb, d descent, c cobbles, s feed zone, h sharp bend (flat, crash risk).
-export const TER = { '-': 'flat', u: 'up', d: 'down', c: 'cobble', s: 'supply', h: 'flat', e: 'flat', f: 'flat', o: 'flat' };
+export const TER = { '-': 'flat', u: 'up', d: 'down', c: 'cobble', s: 'supply', h: 'flat', e: 'flat', f: 'flat', o: 'flat', w: 'flat', n: 'flat' };
 const TERC = { flat: '-', up: 'u', down: 'd', cobble: 'c', supply: 's' };
 export const BOX = [
   ['S', 'uuuuuu'], ['S', 'uuuuuu'], ['S', '--uuuu'], ['S', 'uuuu--'], ['S', 'uuuddd'], ['S', 'dddddd'],
@@ -59,6 +62,7 @@ export function boxDescribe(p) {
 // Terrain string and shape of any tile.
 export function tileInfo(t) {
   if (t.k === 'finish') return null;
+  if (t.tc) { const d = TILESET[t.tc]; return { s: d.s, ter: d.ter, label: d.code.replaceAll('*', ''), dark: d.dark, tc: true }; }
   if (t.pc) {
     const p = BOX[t.pc - 1];
     if (p.s === 'O') return { s: 'O', ter: RA_TER, label: `${t.pc}${t.side}` };
@@ -71,13 +75,139 @@ export const boxTile = (pc, side = 'A', turn) => {
   return { pc, side, ...(SHAPES[BOX[pc - 1].s].deg ? { turn: turn || 'R' } : {}) };
 };
 // Sets a curve's direction (a roundabout's side follows its direction).
-export function setTurn(t, turn) { t.turn = turn; if (t.pc && BOX[t.pc - 1].s === 'O') t.side = turn === 'L' ? 'A' : 'B'; return t; }
+export function setTurn(t, turn) { if (t.tc) return t; t.turn = turn; if (t.pc && BOX[t.pc - 1].s === 'O') t.side = turn === 'L' ? 'A' : 'B'; return t; }
+
+// ---------- Tile codes: pieces that mirror the tiles in Chris's own box ----------
+// Each tile has a white-box side (lower-case letter or plain number) and a black-box side (upper-case
+// letter, or a number written with * such as 9*). Only shape, squares, terrain and lanes are copied.
+// Shapes: S straight, G 45° curve, T 90° curve, O roundabout, Z sharp corners (two square 90° corners
+// making a U-turn), start/finish. Curves turn the way the tile does when ridden from its tab end.
+// Terrain per square: - flat, u climb, d descent, c cobbles (1 lane), s supply zone (3 lanes, min speed 4),
+// w wide road (3 lanes), n wet single-lane square of a sharp-corners tile (crash if blocked). '?' in note = side not photographed yet.
+export const TILESET = (() => {
+  const T = {};
+  const add = (code, s, ter, turn, extra = {}) => { T[code] = { code, s, ter, ...(turn ? { turn } : {}), ...extra }; };
+  // Base game: start, finish, straights, sharp (90°) and soft (45°) turns.
+  add('a', 'start', '--'); add('A', 'start', '--');
+  add('b', 'S', '------'); add('B', 'S', 'dddd--');
+  add('c', 'S', '------'); add('C', 'S', '---uuu');
+  add('d', 'S', '------'); add('D', 'S', 'uuuuud');
+  add('e', 'T', '--', 'L'); add('E', 'T', 'uu', 'R');
+  add('f', 'S', '------'); add('F', 'S', 'ddd---');
+  add('g', 'T', '--', 'L'); add('G', 'T', 'uu', 'R');
+  add('h', 'G', '--', 'L'); add('H', 'G', 'dd', 'R');
+  add('i', 'T', '--', 'L'); add('I', 'T', '--', 'R');
+  add('j', 'T', '--', 'R'); add('J', 'T', '--', 'L');
+  add('k', 'G', '--', 'R'); add('K', 'G', 'uu', 'L');
+  add('l', 'S', '------'); add('L', 'S', 'uuuddd');
+  add('m', 'S', '------'); add('M', 'S', '--uuuu');
+  add('n', 'S', '------'); add('N', 'S', 'uuuuuu');
+  add('o', 'T', '--', 'R'); add('O', 'T', 'uu', 'L');
+  add('p', 'T', '--', 'R'); add('P', 'T', 'dd', 'L');
+  add('q', 'G', '--', 'L'); add('Q', 'G', 'uu', 'R');
+  add('r', 'G', '--', 'R'); add('R', 'G', 'uu', 'L');
+  add('s', 'G', '--', 'R'); add('S', 'G', '--', 'L');
+  add('t', 'G', '--', 'L'); add('T', 'G', '--', 'R');
+  add('u', 'finish', '-', null, { fin: 'flat' }); add('U', 'finish', 'uu', null, { fin: 'up' });
+  // Grand Tour: wide finish, roundabouts, sharp corners.
+  add('v', 'finish', '-', null, { fin: 'flat', wide: true }); add('V', 'finish', 'uu', null, { fin: 'up', wide: true });
+  add('x', 'O', RA_TER, 'L'); add('X', 'O', RA_TER, 'R');
+  add('y', 'O', RA_TER, 'L'); add('Y', 'O', RA_TER, 'R');
+  add('z', 'Z', '--nnn-', 'L'); add('Z', 'Z', '--nnn-', 'R');
+  // Peloton: 3-lane start, breakaway, supply zones, cobbles, bonus tile.
+  add('1', 'start', 'ww', null, { gridLanes: 3 }); add('1*', 'start', 'w', null, { gridLanes: 3, grid: 5 });
+  add('2', 'S', 'wwww--'); add('2*', 'S', '------');
+  add('3', 'S', 'sssss-'); add('3*', 'S', '--cccc');
+  add('4', 'S', 'sssss-'); add('4*', 'S', 'cccc--');
+  add('5', 'S', 'cccccc'); add('5*', 'S', 'cc----');
+  add('6', 'S', 'cccccc'); add('6*', 'S', 'ccccc-');
+  add('7', 'S', '--cccc'); add('7*', 'S', 'ccc---');
+  add('8', 'S', '---ccc'); add('8*', 'S', 'ccccc-');
+  add('9', 'S', 'ss-'); add('9*', 'S', 'ww-');
+  for (const t of Object.values(T)) { t.dark = /^[A-Z]$|\*$/.test(t.code); t.tile = t.code.replaceAll('*', '').toLowerCase(); }
+  return T;
+})();
+// Shape geometry for tile codes: turn per unit of road for each square (sign added by the turn).
+export const NARROW = 0.62; // drawn width of a single-lane wet square
+export function tileShapeLabel(info) {
+  return { S: 'Straight', G: 'Soft turn (45°)', T: 'Sharp turn (90°)', O: 'Roundabout', Z: 'Sharp corners', start: 'Start', finish: 'Finish' }[info.s] || info.s;
+}
+// Reads a list of tile codes such as "a b E k 9* u" (spaces optional).
+// Black-box numbers can be written 9*, [9] or #9. Returns course tiles (a finish is added after u/U/v/V).
+export function parseTileCodes(text) {
+  const src = String(text).replace(/[▶►>]/g, ' ').trim();
+  const out = [];
+  const re = /\s*(?:\[(\d)\]|#(\d)|(\d)(\*)?|([A-Za-z]))\s*[.,;]?/y;
+  let m;
+  re.lastIndex = 0;
+  while (re.lastIndex < src.length && (m = re.exec(src))) {
+    const code = m[1] || m[2] ? `${m[1] || m[2]}*` : m[3] ? m[3] + (m[4] || '') : m[5];
+    if (!Object.hasOwn(TILESET, code)) throw new Error(`Unknown tile code “${code}”.`);
+    out.push(TILESET[code].code); // the stored code comes from the tile table, never from the typed text
+  }
+  if (re.lastIndex < src.length && src.slice(re.lastIndex).trim()) throw new Error(`Could not read “${src.slice(re.lastIndex).trim().slice(0, 6)}”.`);
+  if (!out.length) throw new Error('Type the tile codes from the card.');
+  const seen = new Set();
+  for (const c of out) { const k = TILESET[c].tile; if (seen.has(k)) throw new Error(`Tile ${c} is used twice, but each tile is in the box once.`); seen.add(k); }
+  const fi = out.findIndex((c) => TILESET[c].s === 'finish');
+  if (fi < 0) throw new Error('The course needs a finish tile (u, U, v or V) at the end.');
+  if (fi !== out.length - 1) throw new Error('The finish tile must come last.');
+  const si = out.findIndex((c) => TILESET[c].s === 'start');
+  if (si > 0) throw new Error('The start tile must come first.');
+  const tiles = out.map((c) => ({ tc: c, ...(TILESET[c].turn ? { turn: TILESET[c].turn } : {}) }));
+  const f = TILESET[out[fi]];
+  tiles.push({ k: 'finish', t: [f.fin], n: 6 - f.ter.length, ...(f.wide ? { lanes: 3 } : {}) });
+  return tiles;
+}
+// Sprint and mountain points for a tile-code course, following the Grand Tour placement rules:
+// Major (5/3/1) after the longest Ascent of 5+ squares (ties: nearest the finish; on an Ascent finish U/V,
+// just after the line), else as a sprint just after the line. Minor (2/1) just after the line if the Major
+// pile isn't there, else after the longest remaining Ascent, else as a sprint on the first square of a
+// 6-square tile about halfway.
+export function gtPoints(tiles, squares, finish) {
+  const ft = tiles.filter((t) => t.tc).at(-1);
+  const fdef = ft && TILESET[ft.tc];
+  const upFinish = fdef?.fin === 'up';
+  const runs = [];
+  for (let i = START_ZONE; i < finish; i++) {
+    if (squares[i].t !== 'up' || (i > START_ZONE && squares[i - 1].t === 'up')) continue;
+    let j = i; while (j + 1 < finish && squares[j + 1].t === 'up') j++;
+    const atFin = j === finish - 1 && upFinish;
+    runs.push({ end: j, len: j - i + 1 + (atFin ? 6 - fdef.ter.length : 0), after: atFin ? finish : j + 1 });
+  }
+  if (upFinish && !runs.some((r) => r.after === finish)) runs.push({ end: finish - 1, len: 6 - fdef.ter.length, after: finish });
+  const longest = (list) => list.reduce((b, r) => (!b || r.len > b.len || (r.len === b.len && r.end > b.end) ? r : b), null);
+  const pts = [];
+  const big = longest(runs.filter((r) => r.len >= 5));
+  if (big) pts.push({ pos: big.after, side: 'mountain', size: 'major' });
+  else pts.push({ pos: finish, side: 'sprint', size: 'major' });
+  if (pts[0].pos !== finish) pts.push({ pos: finish, side: upFinish ? 'mountain' : 'sprint', size: 'minor' });
+  else {
+    const rest = longest(runs.filter((r) => r !== big && r.after !== finish));
+    if (rest) pts.push({ pos: rest.after, side: 'mountain', size: 'minor' });
+    else {
+      let at = START_ZONE + (tiles[0]?.tc && TILESET[tiles[0].tc].s === 'start' ? TILESET[tiles[0].tc].ter.length : 0);
+      const mid = (START_ZONE + finish) / 2, starts = [];
+      tiles.forEach((t, k) => { if (t.k === 'finish' || (k === 0 && t.tc && TILESET[t.tc].s === 'start')) return; const n = tileInfo(t).ter.length; if (t.tc && n === 6) starts.push(at); at += n; });
+      const best = starts.reduce((b, x) => (b == null || Math.abs(x - mid) < Math.abs(b - mid) ? x : b), null);
+      pts.push({ pos: best ?? Math.round(mid), side: 'sprint', size: 'minor' });
+    }
+  }
+  return pts;
+}
+export const tileCodesOf = (tiles) => tiles.filter((t) => t.tc).map((t) => t.tc).join(' ');
 
 // ----- Geometry: every square is one unit of road; curves bend evenly along their squares. -----
 function step(p, a, u) {
   // a: turn per unit of road; u: distance along the road
   if (!a) return { x: p.x + Math.cos(p.h) * u, y: p.y + Math.sin(p.h) * u, h: p.h };
   return { x: p.x + (Math.sin(p.h + a * u) - Math.sin(p.h)) / a, y: p.y - (Math.cos(p.h + a * u) - Math.cos(p.h)) / a, h: p.h + a * u };
+}
+// A square corner: shift the pose (forward, sideways to the right) and turn on the spot before a square.
+function jumpPose(p, j) {
+  if (!j) return p;
+  const c = Math.cos(p.h), s = Math.sin(p.h);
+  return { x: p.x + c * j.f - s * j.r, y: p.y + s * j.f + c * j.r, h: p.h + j.dh };
 }
 // Point on square g at fraction u, offset sideways (positive = right-hand side of travel).
 export function pointOn(g, u, off = 0) {
@@ -133,26 +263,34 @@ const turnA = (s, turn) => (SHAPES[s].deg * Math.PI) / 180 / SHAPES[s].n * (turn
 
 // Per-square geometry of one tile: turn per unit (a), length and width flags.
 function tileSpecs(t, ti) {
-  if (t.k === 'finish') return Array.from({ length: RUNOFF }, () => ({ a: 0, ti }));
+  // A finish tile from the tile box only has its own squares beyond the line: the rest of the run-off is hidden.
+  if (t.k === 'finish') return Array.from({ length: RUNOFF }, (_, i) => ({ a: 0, ti, ...(t.lanes > 2 ? { wide: true } : {}), ...(t.n != null && i >= t.n ? { len: 0.02, hidden: true } : {}) }));
   const inf = tileInfo(t);
+  if (inf.s === 'Z') {
+    // Two 2-lane squares, a square corner onto the flat edge of 3 single-lane wet squares, a square corner back, one 2-lane square.
+    const k = t.turn === 'L' ? -1 : 1, hw = NARROW / 2;
+    return [...inf.ter].map((ch, i) => ({ a: 0, ti, ...(ch === 'n' ? { narrow: true } : {}), ...(i === 0 ? { lside: -k } : {}),
+      ...(i === 2 ? { jump: { f: hw, r: -0.5 * k, dh: (k * Math.PI) / 2 } } : i === 5 ? { jump: { f: -0.5, r: hw * k, dh: (k * Math.PI) / 2 } } : {}) }));
+  }
   if (inf.s === 'O') {
     // Drawn as 3 straight squares and a 90° arc of length 4 shared by the 5 split squares.
     const a = (Math.PI / 2 / 4) * (t.turn === 'L' ? -1 : 1);
     return [...Array(3).fill(0).map(() => ({ a: 0, ti })), ...Array(5).fill(0).map((_, k) => ({ a, ti, len: 0.8, wide: true, ra: true, ...(k === 0 ? { ra0: true } : {}) }))];
   }
   const a = SHAPES[inf.s].deg ? turnA(inf.s, t.turn) : 0;
-  return [...inf.ter].map((ch) => ({ a, ti, wide: ch === 's' }));
+  return [...inf.ter].map((ch) => ({ a, ti, wide: ch === 's' || ch === 'w' }));
 }
 // Per-square specs for a course: start grid, the tiles, then the run-off after the line.
 function squareSpecs(tiles) {
   const sp = [];
-  for (let i = 0; i < START_ZONE; i++) sp.push({ a: 0, ti: -1 });
+  const st = tiles[0]?.tc && TILESET[tiles[0].tc].s === 'start';
+  for (let i = 0; i < START_ZONE; i++) sp.push({ a: 0, ti: st ? 0 : -1, ...(st && TILESET[tiles[0].tc].gridLanes > 2 ? { wide: true } : {}) });
   tiles.forEach((t, ti) => sp.push(...tileSpecs(t, ti)));
   return sp;
 }
 function layoutSpecs(sp) {
   let p = { x: 0, y: 0, h: 0 };
-  return sp.map((s) => { const g = { x: p.x, y: p.y, h: p.h, a: s.a, ti: s.ti, wide: !!s.wide, ...(s.len ? { len: s.len } : {}), ...(s.ra ? { ra: true } : {}), ...(s.ra0 ? { ra0: true } : {}) }; p = step(p, s.a, s.len || 1); return g; });
+  return sp.map((s) => { p = jumpPose(p, s.jump); const g = { x: p.x, y: p.y, h: p.h, a: s.a, ti: s.ti, wide: !!s.wide, ...(s.len ? { len: s.len } : {}), ...(s.ra ? { ra: true } : {}), ...(s.ra0 ? { ra0: true } : {}), ...(s.hidden ? { hidden: true } : {}), ...(s.narrow ? { narrow: true } : {}), ...(s.lside ? { lside: s.lside } : {}) }; p = step(p, s.a, s.len || 1); return g; });
 }
 export const CLEAR = 1.6; // minimum distance between square centres of different parts of the road
 const tooClose = (c1, w1, c2, w2) => { const lim = CLEAR + (w1 || w2 ? 0.25 : 0); const dx = c1.x - c2.x, dy = c1.y - c2.y; return dx * dx + dy * dy < lim * lim; };
@@ -162,6 +300,7 @@ export function findClash(geom) {
   const ex = []; // roundabout islands and outer lanes: {x, y, ti, i}
   geom.forEach((g, i) => { if (g.ra0) for (const p of raExtras(g)) ex.push({ ...p, ti: g.ti, i }); });
   for (let i = 3; i < c.length; i++) {
+    if (geom[i].hidden) continue;
     for (let j = 0; j < i - 2; j++) if (tooClose(c[i], geom[i].wide, c[j], geom[j].wide)) return i;
     for (const e of ex) if (e.ti !== geom[i].ti && Math.abs(e.i - i) > 4 && tooClose(c[i], true, e, true)) return Math.max(i, e.i);
   }
@@ -185,8 +324,11 @@ export function attachGeom(track, def) {
   if (track.geom && track.geom.length === track.squares.length) return track;
   let geom = def?.tiles ? courseGeom(def.tiles) : null;
   if (!geom || geom.length !== track.squares.length) geom = serpentineGeom(track.squares.length);
-  track.geom = geom.map((g) => ({ x: +g.x.toFixed(4), y: +g.y.toFixed(4), h: +g.h.toFixed(5), a: +g.a.toFixed(5), ti: g.ti, wide: g.wide || undefined, len: g.len, ra: g.ra, ra0: g.ra0 }));
-  if (def?.tiles) track.pieces = def.tiles.map((t) => (t.k === 'finish' ? '' : tileInfo(t).label));
+  track.geom = geom.map((g) => ({ x: +g.x.toFixed(4), y: +g.y.toFixed(4), h: +g.h.toFixed(5), a: +g.a.toFixed(5), ti: g.ti, wide: g.wide || undefined, len: g.len, ra: g.ra, ra0: g.ra0, hidden: g.hidden, narrow: g.narrow, lside: g.lside }));
+  if (def?.tiles) {
+    track.pieces = def.tiles.map((t) => (t.k === 'finish' ? '' : tileInfo(t).label));
+    if (def.tiles.some((t) => t.tc)) track.piecesDark = def.tiles.map((t) => !!(t.tc && TILESET[t.tc].dark));
+  }
   return track;
 }
 
@@ -205,20 +347,29 @@ export function autoTurns(tiles, rng = Math.random, { keep = false, maxW = 16, m
     if (++nodes > budget) return false;
     const t = t2[ti];
     const inf = t.k === 'finish' ? { s: 'S', ter: '-'.repeat(RUNOFF) } : tileInfo(t);
-    const curve = !!SHAPES[inf.s].deg;
+    const curve = !!SHAPES[inf.s].deg && !t.tc;
     let opts = [null];
-    if (curve && keep && t.turn) opts = [t.turn, t.turn === 'L' ? 'R' : 'L'];
+    if (t.tc && !keep && SIDE_SWAP[t.tc]) {
+      // A tile whose other side has the same road (only the turn differs) can be flipped over.
+      const cx = (bb.x0 + bb.x1) / 2, cy = (bb.y0 + bb.y1) / 2;
+      const score = (code) => { let e = pose; for (const sp of tileSpecs(tcTile(code), ti)) e = step(jumpPose(e, sp.jump), sp.a, sp.len || 1); const f = step(e, 0, 3); return Math.hypot(f.x - cx, f.y - cy); };
+      opts = [t.tc, SIDE_SWAP[t.tc]].sort((a, b) => score(a) - score(b));
+      if (rng() < wander) opts.reverse();
+    } else if (curve && keep && t.turn) opts = [t.turn, t.turn === 'L' ? 'R' : 'L'];
     else if (curve) {
       // Prefer the turn that keeps the road near the middle of what is already laid, with some chance.
       const cx = (bb.x0 + bb.x1) / 2, cy = (bb.y0 + bb.y1) / 2;
-      const score = (o) => { let e = pose; for (const sp of tileSpecs(setTurn({ ...t }, o), ti)) e = step(e, sp.a, sp.len || 1); const f = step(e, 0, 3); return Math.hypot(f.x - cx, f.y - cy); };
+      const score = (o) => { let e = pose; for (const sp of tileSpecs(setTurn({ ...t }, o), ti)) e = step(jumpPose(e, sp.jump), sp.a, sp.len || 1); const f = step(e, 0, 3); return Math.hypot(f.x - cx, f.y - cy); };
       opts = score('L') < score('R') ? ['L', 'R'] : ['R', 'L'];
       if (rng() < wander) opts.reverse();
     }
     for (const o of opts) {
       if (curve) setTurn(t, o);
+      if (t.tc && o) Object.assign(t, tcTile(o));
       let p = pose; const b = { ...bb }; let ok = true; const start = placed.length, xstart = extras.length;
       for (const sp of tileSpecs(t, ti)) {
+        if (sp.hidden) continue;
+        p = jumpPose(p, sp.jump);
         const g = { ...p, a: sp.a, len: sp.len };
         const c = pointOn(g, 0.5);
         const wide = !!sp.wide;
@@ -270,14 +421,15 @@ export function checkCourse(tiles, extended = false) {
   if (fin < 0) warnings.push('Add a finish.');
   if (sq.length < 40) warnings.push('Very short course: races will be over in a few rounds.');
   if (sq.length > (extended ? 120 : 100)) warnings.push('Very long course: riders will run out of good cards.');
-  if (!extended && hasFeed) warnings.push('Feed zones are meant for extended stages. Switch on “Extended stage” or flip that piece to side A.');
+  const tcMode = body.some((t) => t.tc);
+  if (!extended && hasFeed && !tcMode) warnings.push('Feed zones are meant for extended stages. Switch on “Extended stage” or flip that piece to side A.');
   if (extended && !hasFeed) warnings.push('Extended stages need the feed zone piece for the refresh point.');
   if (sections > 3) warnings.push(`${sections} climb and cobble sections. The guidance suggests 2 or 3.`);
-  if (body.length && tileInfo(body[body.length - 1]).ter.includes('s')) warnings.push('A feed zone right before the finish is not recommended.');
+  if (!tcMode && body.length && tileInfo(body[body.length - 1]).ter.includes('s')) warnings.push('A feed zone right before the finish is not recommended.');
   const want = extended ? 11 : 7;
-  if (straights > 0 && Math.abs(straights - want) > 2) warnings.push(`${straights} straights. ${extended ? 'Extended stages use about 11' : 'Most stages use about 7'} between the start and finish.`);
+  if (!tcMode && straights > 0 && Math.abs(straights - want) > 2) warnings.push(`${straights} straights. ${extended ? 'Extended stages use about 11' : 'Most stages use about 7'} between the start and finish.`);
   const seen = {};
-  for (const t of body) if (t.pc) seen[t.pc] = (seen[t.pc] || 0) + 1;
+  for (const t of body) if (t.pc || t.tc) { const k = t.pc || 'tile ' + TILESET[t.tc].tile; seen[k] = (seen[k] || 0) + 1; }
   const dup = Object.keys(seen).filter((k) => seen[k] > 1);
   if (dup.length) warnings.push(`Piece ${dup.join(', ')} is used more than once, but the box only has one of each.`);
   const geom = courseGeom(fin < 0 ? tiles : tiles.slice(0, fin + 1));
@@ -285,6 +437,118 @@ export function checkCourse(tiles, extended = false) {
   const clashTile = ci >= 0 ? geom[ci].ti : -1;
   if (ci >= 0) warnings.push(clashTile === fin ? 'The run-off after the finish runs into the road. Flip a curve near the end.' : `The road runs into itself at piece ${clashTile + 1}. Flip a curve before it (↺/↻) or use “Untangle”.`);
   return { length: sq.length, sections, warnings, clashTile };
+}
+
+// A course tile from a tile code.
+export function tcTile(code) { const d = TILESET[code]; return { tc: code, ...(d.turn ? { turn: d.turn } : {}) }; }
+// The other side of a tile, when it has the same road (only the turn is mirrored): flipping it keeps the profile.
+export const SIDE_SWAP = (() => {
+  const out = {};
+  for (const d of Object.values(TILESET)) {
+    const o = Object.values(TILESET).find((x) => x.tile === d.tile && x.code !== d.code);
+    if (o && o.s === d.s && o.ter === d.ter && o.turn && o.turn !== d.turn) out[d.code] = o.code;
+  }
+  return out;
+})();
+// Both sides of a tile, white first.
+export function tileSides(code) {
+  const k = TILESET[code].tile;
+  return Object.values(TILESET).filter((d) => d.tile === k).sort((a, b) => a.dark - b.dark).map((d) => d.code);
+}
+
+// Random course from the real tile box (each tile once, white or black side), laid out like the stage cards:
+// a start, about 7 straights (more on extended stages) and the 12 curves, plus Grand Tour roundabouts and sharp
+// corners, and a finish (v/V for Grand Tour stages, u/U for single races).
+// style: 'flat' | 'hilly' | 'mountain' | 'cobbled'. summit: uphill finish (V/U).
+export function generateTileCourse({ style = 'hilly', summit = false, extended = false, gt = true } = {}, rng = Math.random) {
+  let best = null;
+  for (let attempt = 0; attempt < 120 && !(best && attempt >= 15); attempt++) {
+    const tiles = planTiles({ style, summit, extended, gt }, rng);
+    const lim = attempt < 70 ? { maxW: extended ? 30 : 26, maxH: extended ? 21 : 19 } : { maxW: 44, maxH: 30 };
+    const laid = autoTurns(tiles, rng, { ...lim, budget: 15000 });
+    if (!laid) continue;
+    const geom = courseGeom(laid);
+    const xs = geom.map((q) => q.x), ys = geom.map((q) => q.y);
+    const area = (Math.max(...xs) - Math.min(...xs) + 2) * (Math.max(...ys) - Math.min(...ys) + 2);
+    if (!best || area < best.area) best = { laid, area };
+  }
+  if (!best) throw new Error('Could not lay out a course');
+  const names = { flat: ['Coast Road', 'Canal Run', 'Harbour Loop', 'Valley Floor'], hilly: ['Rolling Ridge', 'Vineyard Hills', 'Two Chapels', 'Orchard Climb'], mountain: ['High Col', 'Eagle Pass', 'Glacier Road', 'Cloud Summit'], cobbled: ['Old Town Stones', 'Mining Lanes', 'Farm Tracks', 'Mill Road'] }[style];
+  const tiles = best.laid.map((t) => (t.tc ? tcTile(t.tc) : { ...t }));
+  return { id: `gen-${Date.now().toString(36)}${Math.floor(rng() * 1e4)}`, name: names[Math.floor(rng() * names.length)] + (extended ? ' (extended)' : ''), blurb: 'Randomly generated course.', tiles, extended };
+}
+
+function planTiles({ style, summit, extended, gt }, rng) {
+  const ri = (a, b) => a + Math.floor(rng() * (b - a + 1));
+  const pick = (arr) => arr[Math.floor(rng() * arr.length)];
+  const T = TILESET;
+  const ends = (c, ch) => T[c].ter.endsWith(ch);
+  // Base tiles: 7 straights and 12 curves, all used (as on the stage cards).
+  const straights = shuffle(['b', 'c', 'd', 'f', 'l', 'm', 'n'], rng);
+  const curves = ['e', 'g', 'i', 'j', 'o', 'p', 'h', 'k', 'q', 'r', 's', 't'];
+  const side = {}; // tile letter -> chosen code
+  const blocks = []; // groups of codes kept together in this order
+  const free = new Set([...straights, ...curves]);
+  const take = (codes) => { for (const c of codes) { free.delete(T[c].tile); side[T[c].tile] = c; } return codes; };
+  const avail = (pred) => Object.values(T).filter((d) => free.has(d.tile) && pred(d)).map((d) => d.code);
+  // Climbs: an uphill tile or two, often followed by a descent.
+  const upTiles = (d) => d.dark && d.ter.includes('u') && !d.ter.includes('d') && d.s !== 'finish' && d.s !== 'start';
+  // Each climb is one unbroken run: a tile that ends climbing, tiles that climb all the way, then maybe a descent.
+  const climbs = Math.max(0, { flat: 0, hilly: ri(1, 2), mountain: ri(2, 3), cobbled: ri(0, 1) }[style] - (summit && style !== 'mountain' ? 1 : 0));
+  for (let k = 0; k < climbs; k++) {
+    const len = style === 'mountain' ? ri(2, 4) : ri(1, 2);
+    const block = [];
+    let a = avail((d) => upTiles(d) && ends(d.code, 'u'));
+    if (a.length) block.push(...take([pick(a)]));
+    for (let j = 1; j < len; j++) { a = avail((d) => d.dark && /^u+$/.test(d.ter) && d.s !== 'finish'); if (a.length) block.push(...take([pick(a)])); }
+    if (rng() < (style === 'mountain' ? 0.5 : 0.3)) { a = avail((d) => d.dark && /^u+d+$/.test(d.ter)); if (a.length) block.push(...take([pick(a)])); }
+    else if (rng() < 0.7) { a = avail((d) => d.dark && /^d+-*$/.test(d.ter)); if (a.length) block.push(...take([pick(a)])); }
+    if (block.length) blocks.push(block);
+  }
+  // Summit finish: the last tiles before the line climb.
+  let tail = [];
+  if (summit) {
+    const len = style === 'mountain' ? ri(2, 3) : ri(1, 2);
+    let a = avail((d) => upTiles(d) && ends(d.code, 'u'));
+    if (a.length) tail.push(...take([pick(a)]));
+    for (let j = 1; j < len; j++) { a = avail((d) => d.dark && /^u+$/.test(d.ter) && d.s !== 'finish'); if (a.length) tail.push(...take([pick(a)])); }
+  }
+  // Everything else: white side, or a black side with the same flat road (it only turns the other way).
+  for (const k of [...free]) { const w = k; take([SIDE_SWAP[w] && rng() < 0.5 ? SIDE_SWAP[w] : w]); }
+  // Cobbled stages swap two or three flat straights for cobbled ones.
+  const cobbles = style === 'cobbled' ? shuffle(['5', '6', '7', '8', ...(extended ? [] : ['3*', '4*'])], rng).slice(0, summit ? 2 : ri(2, 3)) : [];
+  if (cobbles.length) { let left = cobbles.length; for (const k of straights) if (left && side[k] === k && !blocks.flat().includes(k)) { side[k] = null; left--; } }
+  const singles = [...straights, ...curves].filter((k) => !blocks.flat().some((c) => T[c].tile === k) && !tail.some((c) => T[c].tile === k)).map((k) => side[k]).filter(Boolean);
+  // Grand Tour pieces: roundabouts and sharp corners.
+  if (gt) {
+    const nO = style === 'mountain' ? ri(0, 1) : ri(0, 2);
+    for (const r of shuffle(['x', 'y'], rng).slice(0, nO)) singles.push(rng() < 0.5 ? r : r.toUpperCase());
+    if (rng() < 0.4) singles.push(rng() < 0.5 ? 'z' : 'Z');
+  }
+  // Cobbles and the feed zone come from the extra (numbered) tiles.
+  const extra = [];
+  extra.push(...cobbles);
+  const usedNum = new Set(extra.map((c) => T[c].tile));
+  if (extended) {
+    const feed = pick(['3', '4']);
+    usedNum.add(T[feed].tile);
+    const more = shuffle(['2', '2*', '9*', ...(style === 'cobbled' ? ['6*', '8*'] : [])].filter((c) => !usedNum.has(T[c].tile)), rng);
+    const fill = [];
+    for (const c of more) if (fill.length < 3 && !fill.some((x) => T[x].tile === T[c].tile)) fill.push(c);
+    extra.push(...fill);
+    // feed zone around the middle
+    singles.push({ feed });
+  }
+  // Mix blocks and singles; the start is followed by a straight.
+  const units = shuffle([...blocks.map((b) => ({ b })), ...singles.map((c) => (typeof c === 'string' ? { b: [c] } : { b: [c.feed], feed: true })), ...extra.map((c) => ({ b: [c] }))], rng);
+  const firstS = units.findIndex((u) => !u.feed && u.b.length === 1 && T[u.b[0]].s === 'S' && T[u.b[0]].ter === '------');
+  if (firstS > 0) units.unshift(...units.splice(firstS, 1));
+  const fi = units.findIndex((u) => u.feed);
+  if (fi >= 0) { const [u] = units.splice(fi, 1); units.splice(Math.round(units.length / 2) + ri(-2, 2), 0, u); }
+  const body = units.flatMap((u) => u.b);
+  const start = pick(['a', 'A']);
+  const finish = gt ? (summit ? 'V' : 'v') : summit ? 'U' : 'u';
+  return parseTileCodes([start, ...body, ...tail, finish].join(' '));
 }
 
 // Random course from the box, following the stage design guidance: about 7 straights (11 on extended
@@ -374,6 +638,10 @@ function planPieces({ style, summit, extended, sharp, roundabouts }, rng) {
 
 // Share codes. FK2:name:tiles[:points]; tiles like 7B, 15AL, ~S------ (custom), F- / Fu (finish).
 export function courseToCode(def) {
+  const name0 = encodeURIComponent(def.name).replace(/[.:]/g, (c) => '%' + c.charCodeAt(0).toString(16));
+  const pts0 = [...(def.points || []).map((p) => `${p.pos}${p.side === 'sprint' ? 's' : 'm'}${p.size === 'major' ? 'M' : 'm'}`), ...(def.refreshAt >= 0 ? [`${def.refreshAt}R`] : []), ...(def.noPoints && !def.points?.length ? ['none'] : [])].join(',');
+  const flags = (def.extended ? 'x' : '') + (def.tt === 'ttt' ? 't' : def.tt === 'itt' ? 'i' : '');
+  if (def.tiles.every((t) => t.tc || t.k === 'finish')) return `FK3${flags}:${name0}:${def.tiles.filter((t) => t.tc).map((t) => t.tc).join('.')}${pts0 ? ':' + pts0 : ''}`;
   const tl = def.tiles.map((t) => (t.k === 'finish' ? 'F' + (t.t[0] === 'up' ? 'u' : '-') : t.pc ? `${t.pc}${t.side}${t.turn || ''}` : `~${t.s}${t.ter}${t.turn || ''}`)).join('.');
   const pts = (def.points || []).map((p) => `${p.pos}${p.side === 'sprint' ? 's' : 'm'}${p.size === 'major' ? 'M' : 'm'}`).join(',');
   const name = encodeURIComponent(def.name).replace(/[.:]/g, (c) => '%' + c.charCodeAt(0).toString(16));
@@ -382,6 +650,12 @@ export function courseToCode(def) {
 export function courseFromCode(code) {
   code = String(code).trim();
   if (/^FK1/.test(code)) return migrateCourse(courseFromCodeV1(code));
+  const m3 = code.match(/^FK3([xti]{0,2}):([^:]*):([^:]+)(?::([^:]*))?$/);
+  if (m3) {
+    const tt = m3[1].includes('t') ? { tt: 'ttt' } : m3[1].includes('i') ? { tt: 'itt' } : {};
+    return { id: `c-${Date.now().toString(36)}`, name: decodeURIComponent(m3[2]).slice(0, 30) || 'Shared course', blurb: 'Course from tile codes.', tiles: parseTileCodes(m3[3].replace(/\./g, ' ')), extended: m3[1].includes('x'), ...tt, ...parsePoints(m3[4]) };
+  }
+  if (!/^FK/.test(code) && /^[\s\w*#\[\]▶►>.,;]+$/.test(code)) return { id: `c-${Date.now().toString(36)}`, name: 'Tile-code course', blurb: 'Course from tile codes.', tiles: parseTileCodes(code), extended: false };
   const m = code.match(/^FK2(x?):([^:]*):([^:]+)(?::([^:]*))?$/);
   if (!m) throw new Error('That is not a course code.');
   const tiles = m[3].split('.').map((p) => {
@@ -399,12 +673,21 @@ export function courseFromCode(code) {
     throw new Error('Course code is damaged.');
   });
   if (!tiles.some((t) => t.k === 'finish')) throw new Error('Course code has no finish.');
-  const points = (m[4] || '').split(',').filter(Boolean).map((x) => {
-    const k = x.match(/^(\d+)([sm])([Mm])$/);
+  return { id: `c-${Date.now().toString(36)}`, name: decodeURIComponent(m[2]).slice(0, 30) || 'Shared course', blurb: 'Custom course.', tiles, extended: m[1] === 'x', ...parsePoints(m[4]) };
+}
+// Points part: 23sM (sprint, major pile on square 23), 40mm (mountain, minor), 31R (refresh token), none (no points).
+function parsePoints(str) {
+  const out = {}, points = [];
+  for (const x of (str || '').split(',').filter(Boolean)) {
+    let k;
+    if (x === 'none') { out.noPoints = true; continue; }
+    if ((k = x.match(/^(\d+)R$/))) { out.refreshAt = +k[1]; continue; }
+    k = x.match(/^(\d+)([sm])([Mm])$/);
     if (!k) throw new Error('Course code is damaged.');
-    return { pos: +k[1], side: k[2] === 's' ? 'sprint' : 'mountain', size: k[3] === 'M' ? 'major' : 'minor' };
-  });
-  return { id: `c-${Date.now().toString(36)}`, name: decodeURIComponent(m[2]).slice(0, 30) || 'Shared course', blurb: 'Custom course.', tiles, extended: m[1] === 'x', ...(points.length ? { points } : {}) };
+    points.push({ pos: +k[1], side: k[2] === 's' ? 'sprint' : 'mountain', size: k[3] === 'M' ? 'major' : 'minor' });
+  }
+  if (points.length) out.points = points;
+  return out;
 }
 
 // Version 1 codes and saved courses (free-painted tiles) are converted to custom pieces.
@@ -442,18 +725,20 @@ export function migrateCourse(def) {
 export function buildTrack(def, weatherOn, rng = Math.random) {
   def = migrateCourse(def);
   const squares = [];
-  for (let i = 0; i < START_ZONE; i++) squares.push({ t: 'flat', lanes: 2 });
+  const st0 = def.tiles?.[0]?.tc ? TILESET[def.tiles[0].tc] : null;
+  for (let i = 0; i < START_ZONE; i++) squares.push({ t: 'flat', lanes: st0?.gridLanes || 2 });
   let finish = -1;
   for (const tile of def.tiles || []) {
     if (tile.k === 'finish') {
       finish = squares.length;
-      for (let i = 0; i < RUNOFF; i++) squares.push({ t: tile.t[0], lanes: 2 });
+      for (let i = 0; i < RUNOFF; i++) squares.push({ t: tile.t[0], lanes: tile.lanes || 2 });
       break;
     }
     let k = 0;
     for (const c of tileInfo(tile).ter) {
-      const q = { t: TER[c], lanes: TERRAIN[TER[c]].lanes };
+      const q = { t: TER[c], lanes: c === 'w' ? 3 : c === 'n' ? 1 : TERRAIN[TER[c]].lanes };
       if (c === 'h') q.hazard = true;
+      if (c === 'n') { q.hazard = true; q.narrow = true; }
       if (c === 'f') q.fork = true;
       if (c === 'o') { q.split = true; q.k = k++; }
       squares.push(q);
@@ -480,13 +765,15 @@ export function buildTrack(def, weatherOn, rng = Math.random) {
     });
   }
   let refresh = -1;
-  if (def.extended) {
+  if (def.extended && def.refreshAt >= START_ZONE && def.refreshAt < finish) refresh = def.refreshAt;
+  else if (def.extended) {
     const firstFeed = squares.findIndex((q) => q.t === 'supply');
     if (firstFeed >= 0) { refresh = firstFeed; while (squares[refresh + 1]?.t === 'supply') refresh++; }
     else refresh = Math.round((START_ZONE + finish) / 2);
   }
-  const track = { id: def.id, name: def.name, squares, finish, refresh };
-  const pts = (def.points || []).filter((p) => p.pos >= START_ZONE && p.pos <= finish);
+  const track = { id: def.id, name: def.name, squares, finish, refresh, ...(def.tt ? { tt: def.tt } : {}) };
+  const tcCourse = (def.tiles || []).some((t) => t.tc);
+  const pts = (def.tt || def.noPoints ? [] : def.points?.length ? def.points : tcCourse && finish > 0 ? gtPoints(def.tiles, squares, finish) : []).filter((p) => p.pos >= START_ZONE && p.pos <= finish);
   if (pts.length) track.points = pts;
   return attachGeom(track, def);
 }
@@ -607,6 +894,14 @@ export function newGame(opts, rng = Math.random) {
   }
   const g = { v: 1, opts, track, teams, riders, round: 0, phase: 'place', log: [], placeQueue: [], energyIdx: 0, events: [], result: null };
   if (opts.tourMode) { g.tourMode = true; g.finishOrder = []; g.tokens = tourTokens(track); g.jerseys = opts.jerseys || {}; }
+  if (track.tt) {
+    // Time trial: everyone starts on the front square of the grid, and the stage runs until all are home.
+    g.tt = track.tt; g.timed = true; g.finishOrder ||= []; g.tokens = null;
+    g.checks = ttChecks(track); g.splits = []; g.splitSeen = {};
+    for (const r of Object.values(riders)) place(ttView(g, r), r.id, START_ZONE - 1);
+    startRound(g);
+    return g;
+  }
   // Bots line up first, as far forward as possible.
   for (const t of teams.filter((t) => t.kind !== 'human')) {
     const order = t.kind === 'muscle' ? [`${t.id}-S`, `${t.id}-R`] : t.riders;
@@ -723,6 +1018,7 @@ export function chooseCard(g, riderId, idx) {
 export function finishEnergy(g) {
   const t = humanTeams(g)[g.energyIdx];
   if (activeRiders(g, t).some((r) => r.played == null)) throw new Error('Pick both cards');
+  if (g.tt) g.ttLast = ttRideTeam(g, t);
   g.energyIdx += 1;
   skipFinishedTeams(g);
 }
@@ -762,9 +1058,9 @@ export function resolveRound(g, rng = Math.random) {
   ev.push({ type: 'reveal', cards: Object.fromEntries(onTrack(g).map((r) => [r.id, r.played])) });
   const before = Object.fromEntries(onTrack(g).map((r) => [r.id, r.pos]));
   // Movement: frontmost first, right lane (lane 0) first.
-  const order = onTrack(g).sort((a, b) => b.pos - a.pos || a.lane - b.lane);
+  const order = onTrack(g).filter((r) => !r.ttMoved).sort((a, b) => b.pos - a.pos || a.lane - b.lane);
   for (const r of order) {
-    const res = moveRider(g, r, cardValue(r.played), r.played);
+    const res = moveRider(ttView(g, r), r, cardValue(r.played), r.played);
     ev.push({ type: 'move', rider: r.id, ...res });
     if (hasPower(r.played, 'R')) {
       let i = r.recycle.indexOf('F');
@@ -775,8 +1071,11 @@ export function resolveRound(g, rng = Math.random) {
   }
   // Played cards leave the game (nothing to do: human played cards are simply dropped).
   // Slipstream.
-  const noGive = onTrack(g).filter((r) => hasPower(r.played, 'B')).flatMap((b) => ridersAt(g, b.pos).map((x) => x.id));
-  for (const s of slipstream(g, noGive)) ev.push({ type: 'slip', ...s });
+  if (g.tt) for (const s of ttSlipstream(g, order)) ev.push({ type: 'slip', ...s });
+  else {
+    const noGive = onTrack(g).filter((r) => hasPower(r.played, 'B')).flatMap((b) => ridersAt(g, b.pos).map((x) => x.id));
+    for (const s of slipstream(g, noGive)) ev.push({ type: 'slip', ...s });
+  }
   // Tokens (tour stages): riders reaching a sprint or mountain point.
   if (g.tokens) {
     for (const pile of g.tokens) {
@@ -792,16 +1091,22 @@ export function resolveRound(g, rng = Math.random) {
   }
   // Tour stages: finish times for riders crossing the line, 1-minute tokens for the rest.
   let crossedNow = [];
-  if (g.tourMode) {
+  if (g.tourMode || g.timed) {
     crossedNow = onTrack(g).filter((r) => r.pos >= g.track.finish);
     if (crossedNow.length || g.finishing) {
       g.finishing = true;
       const ranked = ranking({ riders: Object.fromEntries(crossedNow.map((r) => [r.id, r])) });
-      const table = g.track.squares[g.track.finish].t === 'up' ? [40, 30, 20, 10, 0] : [50, 40, 30, 20, 10, 0];
-      let packSecs = null;
-      ranked.forEach((r, i) => {
-        if (i === 0 || ranked[i - 1].pos - r.pos > 1) packSecs = table[Math.min(r.pos - g.track.finish, table.length - 1)];
-        r.stageTime = (r.minutes || 0) * 60 + packSecs;
+      // Seconds for each box past the line, from the timing board: flat v has 5 boxes (0:40 down to 0:00),
+      // uphill V/U has 4 (0:30 down to 0:00). Beyond the last box is 0:00.
+      const table = g.track.squares[g.track.finish].t === 'up' ? [30, 20, 10, 0] : [40, 30, 20, 10, 0];
+      // Groups: no empty box to the rider ahead. In a time trial each team (TTT) or rider (ITT) is out on
+      // the course alone, so groups never mix teams and riders from different teams can share a box.
+      const packSecs = new Map(), lastPos = new Map();
+      ranked.forEach((r) => {
+        const k = g.tt ? ttGroup(g, r) : '';
+        if (!lastPos.has(k) || lastPos.get(k) - r.pos > 1) packSecs.set(k, table[Math.min(r.pos - g.track.finish, table.length - 1)]);
+        lastPos.set(k, r.pos);
+        r.stageTime = (r.minutes || 0) * 60 + packSecs.get(k);
         g.finishOrder.push(r.id);
         ev.push({ type: 'crossed', rider: r.id, time: r.stageTime, place: g.finishOrder.length });
       });
@@ -810,20 +1115,29 @@ export function resolveRound(g, rng = Math.random) {
   }
   // Fatigue for humans' riders with open road in front (not those past the line).
   const fatigued = [];
+  const top = g.tt === 'itt' ? ittTopCards(g) : null;
   for (const r of onTrack(g)) {
     if (team(g, r.team).kind !== 'human') continue;
     if (r.pos >= g.track.finish) continue;
     if (hasPower(r.played, 'X')) continue;
-    if (openRoadAhead(g, r)) { r.recycle.push('F'); fatigued.push(r.id); }
+    if (top ? cardValue(r.played) === top[r.type] : openRoadAhead(ttView(g, r), r)) { r.recycle.push('F'); fatigued.push(r.id); }
   }
-  if (fatigued.length) ev.push({ type: 'fatigue', riders: fatigued });
-  for (const r of Object.values(g.riders)) r.played = null;
+  if (fatigued.length) ev.push({ type: 'fatigue', riders: fatigued, ...(top ? { itt: true } : {}) });
+  if (g.tt) {
+    // Time checks: when the first rider reaches a check, everyone's gap is taken at the end of the round.
+    const k = g.splits.length;
+    if (k < g.checks.length && onTrack(g).some((r) => r.pos >= g.checks[k])) {
+      g.splits.push({ k: k + 1, at: g.checks[k], round: g.round, pos: Object.fromEntries(Object.values(g.riders).map((r) => [r.id, r.done ? r.finishPos + 100 : r.pos])) });
+      ev.push({ type: 'split', k: k + 1 });
+    }
+  }
+  for (const r of Object.values(g.riders)) { r.played = null; r.ttMoved = false; }
   for (const r of crossedNow) { r.done = true; r.finishPos = r.pos; r.pos = -100; r.lane = -1; }
   // Finish check.
-  const crossed = g.tourMode ? (onTrack(g).length ? [] : crossedNow) : onTrack(g).filter((r) => r.pos >= g.track.finish);
-  if (g.tourMode && crossed.length) {
+  const crossed = g.tourMode || g.timed ? (onTrack(g).length ? [] : crossedNow) : onTrack(g).filter((r) => r.pos >= g.track.finish);
+  if ((g.tourMode || g.timed) && crossed.length) {
     g.phase = 'over';
-    g.result = g.finishOrder.slice();
+    g.result = g.tt ? ttResult(g) : g.finishOrder.slice();
     ev.push({ type: 'stageEnd', winner: g.result[0] });
   } else if (crossed.length) {
     g.phase = 'over';
@@ -1101,6 +1415,93 @@ function bestRefreshGreedy(vals, limit) {
   return idx;
 }
 
+// ---------- Time trials (Grand Tour rules, Special Stages) ----------
+// Team time trial: each team rides as if alone on the road (slipstream and blocking only between teammates).
+// Individual time trial: every rider is alone, even from their teammate; the highest Rouleur card and the
+// highest Sprinter card each round take an exhaustion card.
+export const ttGroup = (g, r) => (g.tt === 'ttt' ? r.team : g.tt === 'itt' ? r.id : null);
+function ttView(g, r) {
+  if (!g.tt) return g;
+  const k = ttGroup(g, r);
+  return { ...g, riders: Object.fromEntries(Object.entries(g.riders).filter(([, x]) => ttGroup(g, x) === k)) };
+}
+function ttSlipstream(g, riders) {
+  const out = [], seen = new Set();
+  for (const r of riders) {
+    const k = ttGroup(g, r);
+    if (seen.has(k)) continue;
+    seen.add(k);
+    const v = ttView(g, r);
+    const noGive = Object.values(v.riders).filter((x) => !x.done && hasPower(x.played, 'B')).flatMap((b) => ridersAt(v, b.pos).map((x) => x.id));
+    out.push(...slipstream(v, noGive));
+  }
+  return out;
+}
+// A human team rides as soon as it has chosen its cards; the others never see it.
+function ttRideTeam(g, t) {
+  const rs = activeRiders(g, t).sort((a, b) => b.pos - a.pos || a.lane - b.lane);
+  const before = Object.fromEntries(rs.map((r) => [r.id, { pos: r.pos, lane: r.lane, crashed: r.crashed }]));
+  const ev = [{ type: 'reveal', cards: Object.fromEntries(rs.map((r) => [r.id, r.played])) }];
+  for (const r of rs) {
+    const res = moveRider(ttView(g, r), r, cardValue(r.played), r.played);
+    ev.push({ type: 'move', rider: r.id, ...res });
+    if (hasPower(r.played, 'R')) {
+      let i = r.recycle.indexOf('F');
+      if (i >= 0) r.recycle.splice(i, 1);
+      else if ((i = r.deck.indexOf('F')) >= 0) r.deck.splice(i, 1);
+      if (i >= 0) ev.push({ type: 'note', text: 'recover', rider: r.id });
+    }
+    r.ttMoved = true;
+  }
+  for (const s of ttSlipstream(g, rs)) ev.push({ type: 'slip', ...s });
+  return { team: t.id, round: g.round, before, ev };
+}
+function ittTopCards(g) {
+  const top = {};
+  for (const r of onTrack(g)) if (r.played != null) top[r.type] = Math.max(top[r.type] ?? 0, cardValue(r.played));
+  return top;
+}
+// Final order: by time; in a team time trial both riders take their slower rider's time.
+function ttResult(g) {
+  const ids = g.finishOrder.slice();
+  if (g.tt === 'ttt') for (const t of g.teams) {
+    const rs = t.riders.map((id) => g.riders[id]);
+    const worst = Math.max(...rs.map((r) => r.stageTime ?? 0));
+    for (const r of rs) r.stageTime = worst;
+  }
+  return ids.sort((a, b) => g.riders[a].stageTime - g.riders[b].stageTime || ids.indexOf(a) - ids.indexOf(b));
+}
+// Three time checks: the tops of the biggest climbs, else spread evenly along the course.
+export function ttChecks(track) {
+  const sq = track.squares, fin = track.finish, picks = [];
+  const tops = [];
+  for (let i = START_ZONE; i < fin; i++) {
+    if (sq[i].t !== 'up' || sq[i - 1]?.t === 'up') continue;
+    let j = i; while (j + 1 < fin && sq[j + 1].t === 'up') j++;
+    if (j + 1 < fin - 6) tops.push({ at: j + 1, len: j - i + 1 });
+  }
+  tops.sort((a, b) => b.len - a.len || a.at - b.at);
+  for (const t of tops) if (picks.length < 3 && picks.every((p) => Math.abs(p - t.at) >= 10)) picks.push(t.at);
+  for (const f of [0.5, 0.25, 0.75, 0.375, 0.625]) {
+    if (picks.length >= 3) break;
+    const at = Math.round(START_ZONE + (fin - START_ZONE) * f);
+    if (picks.every((p) => Math.abs(p - at) >= 10)) picks.push(at);
+  }
+  return picks.sort((a, b) => a - b);
+}
+// Gaps at a time check, in squares (positive = ahead of you).
+export function splitTable(g, split, teamId) {
+  const mine = g.teams.find((t) => t.id === teamId)?.riders || [];
+  const ref = g.tt === 'ttt' ? Math.min(...mine.map((id) => split.pos[id])) : null;
+  const rows = [];
+  if (g.tt === 'ttt') {
+    for (const t of g.teams) if (t.id !== teamId) rows.push({ team: t.id, gap: Math.min(...t.riders.map((id) => split.pos[id])) - ref });
+  } else {
+    for (const r of Object.values(g.riders)) if (r.team !== teamId) rows.push({ rider: r.id, team: r.team, gaps: mine.map((id) => split.pos[r.id] - split.pos[id]) });
+  }
+  return rows;
+}
+
 // ---------- Tours (multi-stage races) ----------
 // Sprint and mountain points: major pile (5/3/1) and minor pile (2/1), placed from the course profile.
 export function tourTokens(track) {
@@ -1126,7 +1527,30 @@ export function tourTokens(track) {
   return piles;
 }
 
-// opts: { players:[{name,color,arch}], peloton, powerhouse, weather, stages:[courseDef], restAfter:[stageIndex] }
+// Tour points (customisable in the Grand Tour settings): stage podium, rest-day leaders, and the end-of-tour
+// bonuses for overall time, team time, sprints and mountains.
+export const TOUR_SCORING = { podium: [3, 2, 1], rest: 1, gc: [3, 2, 1], team: [1], sprint: [2, 1], mountain: [2, 1] };
+export function cleanScoring(sc) {
+  const out = {};
+  for (const [k, def] of Object.entries(TOUR_SCORING)) {
+    const v = sc?.[k];
+    if (k === 'rest') out[k] = Number.isInteger(v) && v >= 0 && v <= 20 ? v : def;
+    else out[k] = Array.isArray(v) && v.length <= 6 && v.every((x) => Number.isInteger(x) && x >= 0 && x <= 20) ? v.slice() : def.slice();
+  }
+  return out;
+}
+const tourScoring = (tour) => cleanScoring(tour.opts.scoring);
+// Rest days: none under 7 stages, optional at 7, one compulsory day past halfway on longer tours.
+export const restDayAfter = (n) => Math.ceil(n / 2) - 1; // stage index (0-based) the rest day follows
+// What a stage offers: length, points on the flags, extended / time trial.
+export function stageStats(def) {
+  const tr = buildTrack(def, false);
+  const piles = def.tt ? [] : tourTokens(tr);
+  const sum = (side) => piles.filter((p) => p.side === side).reduce((a, p) => a + p.left.reduce((x, y) => x + y, 0), 0);
+  return { squares: tr.finish - START_ZONE, sprint: sum('sprint'), mountain: sum('mountain'), summit: tr.squares[tr.finish]?.t === 'up', extended: !!def.extended, tt: def.tt || null };
+}
+
+// opts: { players:[{name,color,arch}], peloton, powerhouse, weather, stages:[courseDef], restAfter:[stageIndex], scoring }
 export function newTour(opts) {
   return { v: 1, opts, idx: 0, carry: null, history: [], lastOrder: [], teams: {}, riders: {}, jerseys: {}, done: false, bonus: null };
 }
@@ -1164,12 +1588,18 @@ const teamOf = (riderId) => riderId.replace(/-[RS]$/, '');
 // Record a finished stage and prepare decks for the next one. Returns a summary for the results screen.
 export function finishStage(tour, g, rng = Math.random) {
   const order = g.result;
+  const sc = tourScoring(tour);
   const rows = order.map((id, i) => {
     const r = g.riders[id];
     const sprint = (r.tok || []).filter((t) => t.side === 'sprint').reduce((a, t) => a + t.v, 0);
     const mountain = (r.tok || []).filter((t) => t.side === 'mountain').reduce((a, t) => a + t.v, 0);
-    return { id, team: r.team, type: r.type, place: i + 1, time: r.stageTime, podium: i < 3 ? 3 - i : 0, sprint, mountain };
+    return { id, team: r.team, type: r.type, place: i + 1, time: r.stageTime, podium: sc.podium[i] || 0, sprint, mountain };
   });
+  if (g.tt === 'ttt') {
+    // Team time trial: each team can take at most one podium token.
+    const seen = new Set(); let k = 0;
+    for (const row of rows) { row.podium = 0; if (!seen.has(row.team)) { seen.add(row.team); row.podium = sc.podium[k] || 0; k++; } }
+  }
   for (const t of g.teams) tour.teams[t.id] ||= { name: t.name, color: t.color, kind: t.kind, podium: 0, rest: 0, bonus: 0 };
   for (const row of rows) {
     const tr = (tour.riders[row.id] ||= { team: row.team, type: row.type, time: 0, sprint: 0, mountain: 0, stages: [] });
@@ -1188,7 +1618,7 @@ export function finishStage(tour, g, rng = Math.random) {
   tour.jerseys = computeJerseys(tour);
   if ((tour.opts.restAfter || []).includes(tour.idx) && tour.idx < tour.opts.stages.length - 1) {
     const leaders = ['time', 'sprint', 'mountain'].map((k) => classification(tour, k)[0]).filter(Boolean);
-    for (const id of leaders) tour.teams[teamOf(id)].rest += 1;
+    for (const id of leaders) tour.teams[teamOf(id)].rest += sc.rest;
     for (const id of Object.keys(carry)) if (!leaders.includes(id)) carry[id] = shed(carry[id]);
     summary.rest = { leaders };
   }
@@ -1202,12 +1632,13 @@ export function finishStage(tour, g, rng = Math.random) {
 
 export function finishTour(tour) {
   const b = [];
-  const award = (ids, pts, why) => ids.slice(0, pts.length).forEach((id, i) => { tour.teams[teamOf(id)].bonus += pts[i]; b.push({ team: teamOf(id), rider: id, tp: pts[i], why }); });
-  award(classification(tour, 'time'), [3, 2, 1], 'General classification');
+  const sc = tourScoring(tour);
+  const award = (ids, pts, why) => ids.slice(0, pts.length).forEach((id, i) => { if (!pts[i]) return; tour.teams[teamOf(id)].bonus += pts[i]; b.push({ team: teamOf(id), rider: id, tp: pts[i], why }); });
+  award(classification(tour, 'time'), sc.gc, 'General classification');
   const teamTimes = Object.keys(tour.teams).map((t) => ({ t, time: ['R', 'S'].reduce((a, x) => a + (tour.riders[`${t}-${x}`]?.time ?? 0), 0), tie: Math.min(tieOrder(tour, `${t}-R`), tieOrder(tour, `${t}-S`)) })).sort((a, c) => a.time - c.time || a.tie - c.tie);
-  if (teamTimes.length) { tour.teams[teamTimes[0].t].bonus += 1; b.push({ team: teamTimes[0].t, tp: 1, why: 'Team classification' }); }
-  award(classification(tour, 'sprint'), [2, 1], 'Sprint classification');
-  award(classification(tour, 'mountain'), [2, 1], 'Mountain classification');
+  teamTimes.slice(0, sc.team.length).forEach((x, i) => { if (!sc.team[i]) return; tour.teams[x.t].bonus += sc.team[i]; b.push({ team: x.t, tp: sc.team[i], why: 'Team classification' }); });
+  award(classification(tour, 'sprint'), sc.sprint, 'Sprint classification');
+  award(classification(tour, 'mountain'), sc.mountain, 'Mountain classification');
   tour.bonus = b;
   tour.done = true;
 }

@@ -212,3 +212,13 @@ i.cell.racell { width: 34px; background: var(--tree2, #7ea36f); color: var(--ink
 .ecard.art small { background: rgba(248,241,224,.92); bottom: 0; padding: 2px 0; }
 .ecard.sm.art span { font-size: 16px; padding: 0 4px; }
 .ecard.art:not(.sm) { width: 78px; height: 112px; }
+.pcl.tcw { border-radius: 4px; }
+.pcl.tcb { border-radius: 4px; background: var(--ink); color: #fff; }
+/* Grand Tour stage picker */
+.stagegrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(74px,1fr));gap:6px;margin:8px 0}
+.stagepick{font:inherit;color:var(--ink,#22303f);background:rgba(255,255,255,.55);border:1.5px solid var(--line,#c9b78f);border-radius:10px;padding:6px 4px;text-align:center;cursor:pointer;line-height:1.15}
+.stagepick b{display:block;font-size:20px}
+.stagepick small{font-size:10.5px;opacity:.8}
+.stagepick.sel{background:#22303f;color:#efe3c8;border-color:#22303f}
+.tourtot .bad{margin:4px 0}
+details.box summary{cursor:pointer}

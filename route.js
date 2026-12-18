@@ -76,7 +76,7 @@ function stepG(g, u) {
   return { x: g.x + (Math.sin(g.h + a * u) - Math.sin(g.h)) / a, y: g.y - (Math.cos(g.h + a * u) - Math.cos(g.h)) / a, h: g.h + a * u };
 }
 function onSq(g, u, off = 0) { const q = stepG(g, u * (g.len || 1)); return { x: q.x - Math.sin(q.h) * off, y: q.y + Math.cos(q.h) * off, h: q.h }; }
-const sqWidth = (q) => (q.split ? 1.9 : q.lanes >= 3 ? 1.45 : 1);
+const sqWidth = (q) => (q.split ? 1.9 : q.narrow ? 0.62 : q.lanes >= 3 ? 1.45 : 1);
 // Roundabout split lanes: the inner lane cuts the corner in front of the island, the outer lane goes round it.
 const RA_W = 0.56;
 function raCell(track, p, lane) {
@@ -152,6 +152,7 @@ export function routeMap(track, riders = [], opts = {}) {
   }
   // road outline, then squares
   geom.forEach((g, p) => {
+    if (g.hidden) return;
     if (!sq[p].split) { s += `<polygon points="${poly(g, sqWidth(sq[p]) + 0.2)}" fill="${PAL.ink}" stroke="${PAL.ink}" stroke-width="1"/>`; return; }
     for (const l of sq[p].k >= 2 ? [0, 1] : [1]) s += `<polygon points="${cellPoly(raCell(track, p, l), RA_W + 0.2)}" fill="${PAL.ink}" stroke="${PAL.ink}" stroke-width="1"/>`;
     if (sq[p].k === 0) {
@@ -169,6 +170,7 @@ export function routeMap(track, riders = [], opts = {}) {
   });
   const clashSet = opts.clash != null && opts.clash >= 0 ? opts.clash : null;
   geom.forEach((g, p) => {
+    if (g.hidden) return;
     const q = sq[p];
     const fill = p < 5 ? '#55677a' : q.t === 'flat' ? PAL.flat : PAL[q.t];
     if (q.split) {
@@ -189,14 +191,23 @@ export function routeMap(track, riders = [], opts = {}) {
       const a = pt(g, 0.25, -inSide * 0.15), b = pt(g, 0.8, inSide * 0.25);
       s += `<line x1="${f(a.x)}" y1="${f(a.y)}" x2="${f(b.x)}" y2="${f(b.y)}" stroke="${PAL.paper}" stroke-width="2.5" opacity=".8"/><circle cx="${f(b.x)}" cy="${f(b.y)}" r="3.5" fill="${PAL.paper}" opacity=".8"/>`;
     }
-    if (q.hazard && q.w !== 'wet') s += `<polygon points="${poly(g, sqWidth(q) - 0.12)}" fill="none" stroke="${PAL.sun}" stroke-width="3"/>`;
+    if (q.narrow) {
+      // wet single-lane squares of a sharp-corners tile: wavy blue edges and a puddle
+      for (const side of [-1, 1]) {
+        let d = '';
+        for (let i = 0; i <= 12; i++) { const c = pt(g, i / 12, side * (sqWidth(q) / 2 - 0.06 - (i % 2) * 0.07)); d += `${i ? 'L' : 'M'}${f(c.x)} ${f(c.y)}`; }
+        s += `<path d="${d}" stroke="#8cc3d8" stroke-width="2.2" fill="none"/>`;
+      }
+      const m = pt(g, 0.5, 0);
+      s += `<ellipse cx="${f(m.x)}" cy="${f(m.y)}" rx="5" ry="3" fill="#8cc3d8" opacity=".75"/>`;
+    } else if (q.hazard && q.w !== 'wet') s += `<polygon points="${poly(g, sqWidth(q) - 0.12)}" fill="none" stroke="${PAL.sun}" stroke-width="3"/>`;
     if (clashSet != null && g.ti === clashSet) s += `<polygon points="${poly(g, sqWidth(q) + 0.2)}" fill="rgba(198,40,40,.35)" stroke="#c62828" stroke-width="3"/>`;
     if (q.t === 'cobble') for (let k = 0; k < 7; k++) { const c = pt(g, 0.1 + rand() * 0.8, (rand() - 0.5) * 0.8); s += `<circle cx="${f(c.x)}" cy="${f(c.y)}" r="1.6" fill="${PAL.paper}" opacity=".5"/>`; }
   });
   // lane dividers, square edges and piece joints
   geom.forEach((g, p) => {
     const q = sq[p], w = sqWidth(q);
-    if (q.split) return;
+    if (q.split || g.hidden) return;
     for (let l = 1; l < q.lanes; l++) {
       const off = -w / 2 + (w * l) / q.lanes;
       const n = g.a ? 4 : 1;
@@ -228,8 +239,12 @@ export function routeMap(track, riders = [], opts = {}) {
     if (opts.numbers !== false && !small && toGo > 0 && toGo % 10 === 0 && p >= 5) { const c = side(p, 0.5, w / 2 + 0.38); s += `<text x="${f(c.x)}" y="${f(c.y + 4)}" font-size="11" text-anchor="middle" fill="${PAL.ink}" font-family="'Josefin Sans',sans-serif" font-weight="800">${toGo}</text>`; }
     if (p === track.refresh) { const c = side(p, 0.5, w / 2 + 0.55); s += `<g transform="translate(${f(c.x)} ${f(c.y)})"><rect x="-15" y="-7.5" width="30" height="15" rx="4" fill="${PAL.supply}" stroke="${PAL.ink}"/><text y="4" font-size="10" text-anchor="middle" fill="${PAL.ink}" font-weight="800" font-family="'Josefin Sans',sans-serif">+24</text></g>`; }
     if (opts.labels && track.pieces && g.ti >= 0 && (p === 0 || geom[p - 1].ti !== g.ti) && track.pieces[g.ti]) {
-      const c = side(p, 0.5, (g.a < 0 ? 1 : -1) * (w / 2 + 0.42));
-      s += `<g transform="translate(${f(c.x)} ${f(c.y)})"><circle r="9.5" fill="#fff" stroke="${PAL.ink}" stroke-width="1.2"/><text y="3.6" font-size="${track.pieces[g.ti].length > 2 ? 8 : 9.5}" text-anchor="middle" font-weight="800" fill="${PAL.ink}" font-family="'Josefin Sans',sans-serif">${track.pieces[g.ti]}</text></g>`;
+      const c = side(p, 0.5, (g.lside || (g.a < 0 ? 1 : -1)) * (w / 2 + 0.42));
+      if (track.piecesDark) {
+        // tile codes: a white box or a black box, like the corner of the tile
+        const dk = track.piecesDark[g.ti];
+        s += `<g transform="translate(${f(c.x)} ${f(c.y)})"><rect x="-9" y="-9" width="18" height="18" rx="3" fill="${dk ? PAL.ink : '#fff'}" stroke="${PAL.ink}" stroke-width="1.4"/><text y="4.2" font-size="12" text-anchor="middle" font-weight="800" fill="${dk ? '#fff' : PAL.ink}" font-family="'Josefin Sans',sans-serif">${track.pieces[g.ti]}</text></g>`;
+      } else s += `<g transform="translate(${f(c.x)} ${f(c.y)})"><circle r="9.5" fill="#fff" stroke="${PAL.ink}" stroke-width="1.2"/><text y="3.6" font-size="${track.pieces[g.ti].length > 2 ? 8 : 9.5}" text-anchor="middle" font-weight="800" fill="${PAL.ink}" font-family="'Josefin Sans',sans-serif">${track.pieces[g.ti]}</text></g>`;
     }
   });
   // sprint / mountain points
@@ -238,7 +253,7 @@ export function routeMap(track, riders = [], opts = {}) {
     const c = side(t.pos, 0.5, -(sqWidth(sq[t.pos]) / 2 + 0.25));
     const wide = t.left.length > 2 ? 24 : 17;
     s += `<g transform="translate(${f(c.x)} ${f(c.y)})" pointer-events="none"><rect x="-1.2" y="-22" width="2.4" height="22" fill="${PAL.ink}"/>
-      <path d="M1 -22 h${wide} l-4 5.5 l4 5.5 h-${wide}z" fill="${t.side === 'sprint' ? '#3f9b4a' : '#fff'}" stroke="${PAL.ink}" stroke-width="1"/>
+      <path d="M1 -22 h${wide} l-4 5.5 l4 5.5 h-${wide}z" fill="${t.side === 'sprint' ? '#3f9b4a' : t.side === 'check' ? PAL.sun : '#fff'}" stroke="${PAL.ink}" stroke-width="1"/>
       ${t.side === 'mountain' ? '<circle cx="5" cy="-19" r="1.5" fill="#c62828"/><circle cx="11" cy="-14" r="1.5" fill="#c62828"/><circle cx="16" cy="-19" r="1.5" fill="#c62828"/>' : ''}
       <text x="${t.left.length > 2 ? 12 : 8.5}" y="-13.6" font-size="8.5" font-weight="800" text-anchor="middle" fill="${t.side === 'sprint' ? '#fff' : PAL.ink}" font-family="'Josefin Sans',sans-serif">${t.left.join('·')}</text></g>`;
   }
