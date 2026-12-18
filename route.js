@@ -152,6 +152,7 @@ export function routeMap(track, riders = [], opts = {}) {
   }
   // road outline, then squares
   geom.forEach((g, p) => {
+    if (g.hidden) return;
     if (!sq[p].split) { s += `<polygon points="${poly(g, sqWidth(sq[p]) + 0.2)}" fill="${PAL.ink}" stroke="${PAL.ink}" stroke-width="1"/>`; return; }
     for (const l of sq[p].k >= 2 ? [0, 1] : [1]) s += `<polygon points="${cellPoly(raCell(track, p, l), RA_W + 0.2)}" fill="${PAL.ink}" stroke="${PAL.ink}" stroke-width="1"/>`;
     if (sq[p].k === 0) {
@@ -169,6 +170,7 @@ export function routeMap(track, riders = [], opts = {}) {
   });
   const clashSet = opts.clash != null && opts.clash >= 0 ? opts.clash : null;
   geom.forEach((g, p) => {
+    if (g.hidden) return;
     const q = sq[p];
     const fill = p < 5 ? '#55677a' : q.t === 'flat' ? PAL.flat : PAL[q.t];
     if (q.split) {
@@ -196,7 +198,7 @@ export function routeMap(track, riders = [], opts = {}) {
   // lane dividers, square edges and piece joints
   geom.forEach((g, p) => {
     const q = sq[p], w = sqWidth(q);
-    if (q.split) return;
+    if (q.split || g.hidden) return;
     for (let l = 1; l < q.lanes; l++) {
       const off = -w / 2 + (w * l) / q.lanes;
       const n = g.a ? 4 : 1;
@@ -229,7 +231,11 @@ export function routeMap(track, riders = [], opts = {}) {
     if (p === track.refresh) { const c = side(p, 0.5, w / 2 + 0.55); s += `<g transform="translate(${f(c.x)} ${f(c.y)})"><rect x="-15" y="-7.5" width="30" height="15" rx="4" fill="${PAL.supply}" stroke="${PAL.ink}"/><text y="4" font-size="10" text-anchor="middle" fill="${PAL.ink}" font-weight="800" font-family="'Josefin Sans',sans-serif">+24</text></g>`; }
     if (opts.labels && track.pieces && g.ti >= 0 && (p === 0 || geom[p - 1].ti !== g.ti) && track.pieces[g.ti]) {
       const c = side(p, 0.5, (g.a < 0 ? 1 : -1) * (w / 2 + 0.42));
-      s += `<g transform="translate(${f(c.x)} ${f(c.y)})"><circle r="9.5" fill="#fff" stroke="${PAL.ink}" stroke-width="1.2"/><text y="3.6" font-size="${track.pieces[g.ti].length > 2 ? 8 : 9.5}" text-anchor="middle" font-weight="800" fill="${PAL.ink}" font-family="'Josefin Sans',sans-serif">${track.pieces[g.ti]}</text></g>`;
+      if (track.piecesDark) {
+        // tile codes: a white box or a black box, like the corner of the tile
+        const dk = track.piecesDark[g.ti];
+        s += `<g transform="translate(${f(c.x)} ${f(c.y)})"><rect x="-9" y="-9" width="18" height="18" rx="3" fill="${dk ? PAL.ink : '#fff'}" stroke="${PAL.ink}" stroke-width="1.4"/><text y="4.2" font-size="12" text-anchor="middle" font-weight="800" fill="${dk ? '#fff' : PAL.ink}" font-family="'Josefin Sans',sans-serif">${track.pieces[g.ti]}</text></g>`;
+      } else s += `<g transform="translate(${f(c.x)} ${f(c.y)})"><circle r="9.5" fill="#fff" stroke="${PAL.ink}" stroke-width="1.2"/><text y="3.6" font-size="${track.pieces[g.ti].length > 2 ? 8 : 9.5}" text-anchor="middle" font-weight="800" fill="${PAL.ink}" font-family="'Josefin Sans',sans-serif">${track.pieces[g.ti]}</text></g>`;
     }
   });
   // sprint / mountain points

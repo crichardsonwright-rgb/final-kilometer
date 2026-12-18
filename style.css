@@ -212,3 +212,5 @@ i.cell.racell { width: 34px; background: var(--tree2, #7ea36f); color: var(--ink
 .ecard.art small { background: rgba(248,241,224,.92); bottom: 0; padding: 2px 0; }
 .ecard.sm.art span { font-size: 16px; padding: 0 4px; }
 .ecard.art:not(.sm) { width: 78px; height: 112px; }
+.pcl.tcw { border-radius: 4px; }
+.pcl.tcb { border-radius: 4px; background: var(--ink); color: #fff; }
