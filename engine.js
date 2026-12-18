@@ -110,7 +110,7 @@ export const TILESET = (() => {
   add('t', 'G', '--', 'L'); add('T', 'G', '--', 'R');
   add('u', 'finish', '-', null, { fin: 'flat' }); add('U', 'finish', 'uu', null, { fin: 'up' });
   // Grand Tour: wide finish, roundabouts, sharp corners.
-  add('v', 'finish', '-', null, { fin: 'flat', wide: true }); add('V', 'finish', 'u', null, { fin: 'up', wide: true });
+  add('v', 'finish', '-', null, { fin: 'flat', wide: true }); add('V', 'finish', 'uu', null, { fin: 'up', wide: true });
   add('x', 'O', RA_TER, 'L'); add('X', 'O', RA_TER, 'R');
   add('y', 'O', RA_TER, 'L'); add('Y', 'O', RA_TER, 'R', { guess: true });
   add('z', 'Z', '--nnn-', 'L'); add('Z', 'Z', '--nnn-', 'R');
@@ -977,11 +977,17 @@ export function resolveRound(g, rng = Math.random) {
     if (crossedNow.length || g.finishing) {
       g.finishing = true;
       const ranked = ranking({ riders: Object.fromEntries(crossedNow.map((r) => [r.id, r])) });
-      const table = g.track.squares[g.track.finish].t === 'up' ? [40, 30, 20, 10, 0] : [50, 40, 30, 20, 10, 0];
-      let packSecs = null;
-      ranked.forEach((r, i) => {
-        if (i === 0 || ranked[i - 1].pos - r.pos > 1) packSecs = table[Math.min(r.pos - g.track.finish, table.length - 1)];
-        r.stageTime = (r.minutes || 0) * 60 + packSecs;
+      // Seconds for each box past the line, from the timing board: flat v has 5 boxes (0:40 down to 0:00),
+      // uphill V/U has 4 (0:30 down to 0:00). Beyond the last box is 0:00.
+      const table = g.track.squares[g.track.finish].t === 'up' ? [30, 20, 10, 0] : [40, 30, 20, 10, 0];
+      // Groups: no empty box to the rider ahead. In a time trial each team (TTT) or rider (ITT) is out on
+      // the course alone, so groups never mix teams and riders from different teams can share a box.
+      const packSecs = new Map(), lastPos = new Map();
+      ranked.forEach((r) => {
+        const k = g.tt ? ttGroup(g, r) : '';
+        if (!lastPos.has(k) || lastPos.get(k) - r.pos > 1) packSecs.set(k, table[Math.min(r.pos - g.track.finish, table.length - 1)]);
+        lastPos.set(k, r.pos);
+        r.stageTime = (r.minutes || 0) * 60 + packSecs.get(k);
         g.finishOrder.push(r.id);
         ev.push({ type: 'crossed', rider: r.id, time: r.stageTime, place: g.finishOrder.length });
       });
