@@ -132,7 +132,7 @@ const Z_TURN = [0, Math.PI / 2, 0, 0, Math.PI / 2, 0];
 export function tileShapeLabel(info) {
   return { S: 'Straight', G: 'Soft turn (45°)', T: 'Sharp turn (90°)', O: 'Roundabout', Z: 'Sharp corners', start: 'Start', finish: 'Finish' }[info.s] || info.s;
 }
-// Reads a list of tile codes such as "1 2 X p z G Q L j k r h 9* e y s t D F o I v" (spaces optional).
+// Reads a list of tile codes such as "a b E k 9* u" (spaces optional).
 // Black-box numbers can be written 9*, [9] or #9. Returns course tiles (a finish is added after u/U/v/V).
 export function parseTileCodes(text) {
   const src = String(text).replace(/[▶►>]/g, ' ').trim();
