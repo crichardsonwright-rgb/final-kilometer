@@ -82,21 +82,57 @@ const RA_W = 0.56;
 function raCell(track, p, lane) {
   const q = track.squares[p];
   const g0 = track.geom[p - q.k];
-  if (lane === 0) return { g0, path: RA.inner, t0: (q.k - 2) / 3, t1: (q.k - 1) / 3, off: 0 };
-  return { g0, path: RA.outer, t0: q.k / 5, t1: (q.k + 1) / 5, off: 0 };
+  if (lane === 0) return { g0, p, path: RA.inner, t0: (q.k - 2) / 3, t1: (q.k - 1) / 3, off: 0 };
+  return { g0, p, path: RA.outer, t0: q.k / 5, t1: (q.k + 1) / 5, off: 0 };
 }
 const cellAt = (cell, t, off = 0) => raPoint(cell.g0, cell.path, t, off);
 
+// ---------- Tilted board ----------
+// The race board is tipped back like a model on a table: north-south distances shrink by K and every square is lifted
+// by its height, so climbs ramp up and descents drop away. Safeguards so no road gets hidden: the tallest climb is
+// drawn at most CAP steps high (smaller climbs scaled to match), road is always drawn above the hillsides, and the
+// course is turned to the angle that hides the least road (see bestRotation).
+export const TILT = { K: 0.72, H: 0.21, CAP: 8, S0: 0.29, S1: 0.37 };
+// Height of the road at each square boundary (index i = start of square i), lowest point 0, capped.
+export function tiltHeights(squares) {
+  const z = [0];
+  squares.forEach((q, i) => z.push(z[i] + (q.t === 'up' ? 1 : q.t === 'down' ? -1 : 0)));
+  const lo = Math.min(...z), hi = Math.max(...z) - lo;
+  const k = hi > TILT.CAP ? TILT.CAP / hi : 1;
+  return z.map((v) => (v - lo) * k);
+}
+const tiltProj = (rot, tilt) => {
+  const th = (rot * Math.PI) / 4, ct = Math.cos(th), st = Math.sin(th);
+  return (p, z = 0) => { const x = p.x * ct - p.y * st, y = p.x * st + p.y * ct; return tilt ? { x, y: y * TILT.K - z * TILT.H } : { x, y }; };
+};
+// How many squares sit under another part of the road, as drawn at this rotation.
+function roadOverlap(track, rot) {
+  const P = tiltProj(rot, true), z = tiltHeights(track.squares), geom = track.geom;
+  const quads = geom.map((g, i) => [onSq(g, 0, -0.5), onSq(g, 1, -0.5), onSq(g, 1, 0.5), onSq(g, 0, 0.5)].map((q, k) => P(q, z[i + (k === 1 || k === 2 ? 1 : 0)])));
+  const inside = (pt, poly) => { let c = false; for (let a = 0, b = poly.length - 1; a < poly.length; b = a++) { const A = poly[a], B = poly[b]; if ((A.y > pt.y) !== (B.y > pt.y) && pt.x < ((B.x - A.x) * (pt.y - A.y)) / (B.y - A.y) + A.x) c = !c; } return c; };
+  let n = 0;
+  geom.forEach((g, i) => { if (g.hidden) return; const c = P(onSq(g, 0.5), (z[i] + z[i + 1]) / 2); if (quads.some((q, j) => Math.abs(i - j) > 2 && !geom[j].hidden && inside(c, q))) n++; });
+  return n;
+}
 // Picks a rotation (multiple of 45°) so the whole course fills a viewport of the given height/width ratio.
-export function bestRotation(track, aspect = 1.3) {
+// With tilt: among the rotations that fill at least 85% as well as the best, the one that hides the least road.
+export function bestRotation(track, aspect = 1.3, tilt = false) {
   const pts = track.geom.map((g) => onSq(g, 0.5));
-  let best = 0, bestS = -1;
+  const z = tilt ? tiltHeights(track.squares) : null;
+  const fit = [];
   for (let k = 0; k < 8; k++) {
-    const t = (k * Math.PI) / 4, c = Math.cos(t), s = Math.sin(t);
+    const P = tiltProj(k, tilt);
     let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
-    for (const p of pts) { const x = p.x * c - p.y * s, y = p.x * s + p.y * c; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
-    const sc = Math.min(1 / (x1 - x0 + 3), aspect / (y1 - y0 + 3)) * (k % 2 ? 1 : 1.04);
-    if (sc > bestS) { bestS = sc; best = k; }
+    pts.forEach((p, i) => { const q = P(p, z ? (z[i] + z[i + 1]) / 2 : 0); x0 = Math.min(x0, q.x); x1 = Math.max(x1, q.x); y0 = Math.min(y0, q.y); y1 = Math.max(y1, q.y); });
+    fit.push(Math.min(1 / (x1 - x0 + 3), aspect / (y1 - y0 + 3)) * (k % 2 ? 1 : 1.04));
+  }
+  const top = Math.max(...fit);
+  if (!tilt) return fit.indexOf(top);
+  let best = 0, bestO = Infinity;
+  for (let k = 0; k < 8; k++) {
+    if (fit[k] < top * 0.85) continue;
+    const o = roadOverlap(track, k);
+    if (o < bestO || (o === bestO && fit[k] > fit[best])) { best = k; bestO = o; }
   }
   return best;
 }
@@ -108,18 +144,29 @@ export function routeMap(track, riders = [], opts = {}) {
   const sq = track.squares;
   const geom = track.geom;
   const rot = opts.rot ?? 0;
-  const th = (rot * Math.PI) / 4, ct = Math.cos(th), st = Math.sin(th);
-  const R = (p) => ({ x: p.x * ct - p.y * st, y: p.x * st + p.y * ct });
-  const mids = geom.map((g) => R(onSq(g, 0.5)));
-  geom.forEach((g) => { if (g.ra0) for (const e of raExtras(g)) mids.push(R(e)); });
+  const tilt = !!opts.tilt;
+  const Z = tilt ? tiltHeights(sq) : null;
+  const zAt = (p, u = 0.5) => (tilt && p >= 0 && p < sq.length ? Z[p] + (Z[p + 1] - Z[p]) * u : 0);
+  const gIdx = new Map(geom.map((g, i) => [g, i]));
+  const R = tiltProj(rot, tilt);
+  const mids = geom.map((g, i) => R(onSq(g, 0.5), zAt(i)));
+  geom.forEach((g, i) => { if (g.ra0) for (const e of raExtras(g)) mids.push(R(e, zAt(i))); });
+  // hillsides under raised road: their feet also count towards the map's size
+  const hillSq = [];
+  if (tilt) geom.forEach((g, p) => {
+    if (g.hidden || sq[p].split || Math.max(Z[p], Z[p + 1]) < 0.01) return;
+    hillSq.push(p);
+    const w = sqWidth(sq[p]) / 2;
+    for (const side of [-1, 1]) for (const u of [0, 1]) mids.push(R(onSq(g, u, side * (w + TILT.S0 + Z[p + u] * TILT.S1)), 0));
+  });
   let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
   for (const p of mids) { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y); }
   const pad = 1.5;
   x0 -= pad; y0 -= pad; x1 += pad; y1 += pad;
   const VW = (x1 - x0) * U, VH = (y1 - y0) * U;
-  const T = (p) => { const r = R(p); return { x: (r.x - x0) * U, y: (r.y - y0) * U }; };
+  const T = (p, z = 0) => { const r = R(p, z); return { x: (r.x - x0) * U, y: (r.y - y0) * U }; };
   const f = (n) => n.toFixed(1);
-  const pt = (g, u, off) => T(onSq(g, u, off));
+  const pt = (g, u, off) => T(onSq(g, u, off), zAt(gIdx.get(g) ?? -1, u));
   const poly = (g, w, n = g.a ? 5 : 1) => {
     const L = [], Rt = [];
     for (let i = 0; i <= n; i++) { const u = i / n; L.push(pt(g, u, -w / 2)); Rt.push(pt(g, u, w / 2)); }
@@ -127,7 +174,7 @@ export function routeMap(track, riders = [], opts = {}) {
   };
   const cellPoly = (cell, w, t0 = cell.t0, t1 = cell.t1, off = cell.off) => {
     const L = [], Rt = [];
-    for (let i = 0; i <= 6; i++) { const t = t0 + ((t1 - t0) * i) / 6; L.push(T(cellAt(cell, t, off - w / 2))); Rt.push(T(cellAt(cell, t, off + w / 2))); }
+    for (let i = 0; i <= 6; i++) { const t = t0 + ((t1 - t0) * i) / 6; L.push(T(cellAt(cell, t, off - w / 2), zAt(cell.p))); Rt.push(T(cellAt(cell, t, off + w / 2), zAt(cell.p))); }
     return [...L, ...Rt.reverse()].map((q) => `${f(q.x)},${f(q.y)}`).join(' ');
   };
   // Polygon for a square, or for one lane of a roundabout split (lane null = the outer lane).
@@ -150,17 +197,66 @@ export function routeMap(track, riders = [], opts = {}) {
     if (rand() < 0.25) s += `<ellipse cx="${f(px)}" cy="${f(py)}" rx="${f(U * (0.6 + rand() * 0.6))}" ry="${f(U * (0.35 + rand() * 0.3))}" fill="${rand() > 0.5 ? '#dfe2bf' : PAL.paper2}"/>`;
     else s += `<circle cx="${f(px)}" cy="${f(py)}" r="${f(U * (0.12 + rand() * 0.14))}" fill="${rand() > 0.5 ? PAL.tree : PAL.tree2}"/>`;
   }
+  if (tilt) {
+    const wm = geom.map((g) => onSq(g, 0.5));
+    const clear = (q, p, d) => wm.every((m, j) => Math.abs(j - p) <= 3 || geom[j].hidden || (m.x - q.x) ** 2 + (m.y - q.y) ** 2 > d * d);
+    const ptsOf = (arr) => arr.map((q) => `${f(q.x)},${f(q.y)}`).join(' ');
+    // field strips along flat road at ground level
+    const FIELDS = ['#e3c766', '#a9bd6c', '#ecd998', '#8fae64'];
+    geom.forEach((g, p) => {
+      const q = sq[p];
+      if (g.hidden || q.split || p < 5 || Z[p] > 0.01 || Z[p + 1] > 0.01 || (q.t !== 'flat' && q.t !== 'supply')) return;
+      const w = sqWidth(q) / 2;
+      for (const side of [-1, 1]) {
+        if (!clear(onSq(g, 0.5, side * (w + 0.9)), p, 1.25)) continue;
+        const c = FIELDS[(Math.floor(p / 2) + (side > 0 ? 1 : 0)) % 4];
+        s += `<polygon points="${ptsOf([0, 1, 1, 0].map((u, k) => T(onSq(g, u, side * (w + (k < 2 ? 0.35 : 1.3))), 0)))}" fill="${c}" stroke="${PAL.paper}" stroke-width="1.2"/>`;
+        if (c === FIELDS[0] && rand() < 0.5) { const b = T(onSq(g, 0.5, side * (w + 0.85)), 0); s += `<circle cx="${f(b.x)}" cy="${f(b.y)}" r="${f(U * 0.11)}" fill="${PAL.sun}" stroke="${PAL.ink}" stroke-width=".8"/>`; }
+      }
+    });
+    // hillsides: bands of green, lighter towards the top, drawn back to front; the road always goes on top
+    const FR = ['#4a6f5d', '#5f8470', '#789a80', '#94b096', '#b0c8b0'], BK = ['#86a58a', '#98b79c', '#aac5ac', '#bdd3bd', '#d0e0cc'];
+    const hills = hillSq.map((p) => {
+      const g = geom[p], w = sqWidth(sq[p]) / 2, za = Z[p], zb = Z[p + 1], top = Math.max(za, zb);
+      const step = Math.max(1.6, top / 4.5);
+      const faces = [-1, 1].map((side) => {
+        const na = onSq(g, 0, side * w), nb = onSq(g, 1, side * w);
+        const fa = onSq(g, 0, side * (w + TILT.S0 + za * TILT.S1)), fb = onSq(g, 1, side * (w + TILT.S0 + zb * TILT.S1));
+        const at = (n, ft, z, h) => (z <= 0 ? T(ft, 0) : T({ x: ft.x + (n.x - ft.x) * Math.min(1, h / z), y: ft.y + (n.y - ft.y) * Math.min(1, h / z) }, Math.min(h, z)));
+        const front = T(fa, 0).y + T(fb, 0).y > T(na, za).y + T(nb, zb).y;
+        const pal = front ? FR : BK;
+        let d = '';
+        for (let lo = 0, k = 0; lo < top - 1e-6; lo += step, k++) {
+          const hi = Math.min(lo + step, top), c = pal[Math.min(k, 4)];
+          d += `<polygon points="${ptsOf([at(na, fa, za, hi), at(nb, fb, zb, hi), at(nb, fb, zb, lo), at(na, fa, za, lo)])}" fill="${c}" stroke="${c}" stroke-width="1"/>`;
+        }
+        return [front ? 1 : 0, d];
+      }).sort((a, b) => a[0] - b[0]);
+      return [T(onSq(g, 0.5), 0).y, faces.map((x) => x[1]).join('')];
+    }).sort((a, b) => a[0] - b[0]);
+    s += hills.map((h) => h[1]).join('');
+    // cottages beside cobbled road
+    geom.forEach((g, p) => {
+      if (g.hidden || sq[p].t !== 'cobble' || p % 3) return;
+      for (const side of [-1, 1]) {
+        const q = onSq(g, 0.5, side * (sqWidth(sq[p]) / 2 + 0.75));
+        if (!clear(q, p, 1.2)) continue;
+        const c = T(q, zAt(p) * 0.5), k = U / 26;
+        s += `<g transform="translate(${f(c.x)} ${f(c.y)}) scale(${f(k)})"><rect x="-6" y="-6" width="12" height="8" fill="#f4ead3" stroke="${PAL.ink}" stroke-width="1"/><path d="M-8 -6 L0 -13 L8 -6Z" fill="${p % 2 ? PAL.red : PAL.cobble}" stroke="${PAL.ink}" stroke-width="1"/></g>`;
+      }
+    });
+  }
   // road outline, then squares
   geom.forEach((g, p) => {
     if (g.hidden) return;
-    if (!sq[p].split) { s += `<polygon points="${poly(g, sqWidth(sq[p]) + 0.2)}" fill="${PAL.ink}" stroke="${PAL.ink}" stroke-width="1"/>`; return; }
+    if (!sq[p].split) { if (tilt) s += `<polygon points="${poly(g, sqWidth(sq[p]) + 0.2)}" transform="translate(0 ${f(U * 0.12)})" fill="${PAL.ink}"/>`; s += `<polygon points="${poly(g, sqWidth(sq[p]) + 0.2)}" fill="${PAL.ink}" stroke="${PAL.ink}" stroke-width="1"/>`; return; }
     for (const l of sq[p].k >= 2 ? [0, 1] : [1]) s += `<polygon points="${cellPoly(raCell(track, p, l), RA_W + 0.2)}" fill="${PAL.ink}" stroke="${PAL.ink}" stroke-width="1"/>`;
     if (sq[p].k === 0) {
       // grass between the two lanes, and the round island with a fountain
       const g0 = geom[p], N = 24, inner = [], outer = [];
-      for (let i = 0; i <= N; i++) { inner.push(T(raPoint(g0, RA.inner, i / N, -0.26))); outer.push(T(raPoint(g0, RA.outer, i / N, 0.26))); }
+      for (let i = 0; i <= N; i++) { inner.push(T(raPoint(g0, RA.inner, i / N, -0.26), zAt(p))); outer.push(T(raPoint(g0, RA.outer, i / N, 0.26), zAt(p))); }
       s += `<polygon points="${[...inner, ...outer.reverse()].map((q) => `${f(q.x)},${f(q.y)}`).join(' ')}" fill="${PAL.tree2}" stroke="${PAL.hill2}" stroke-width="1.2"/>`;
-      const m = T(raWorld(g0, RA.C[0], RA.C[1]));
+      const m = T(raWorld(g0, RA.C[0], RA.C[1]), zAt(p));
       const r = RA.island * U;
       s += `<circle cx="${f(m.x)}" cy="${f(m.y)}" r="${f(r)}" fill="#cdb98f" stroke="${PAL.ink}" stroke-width="1.5"/>`;
       for (let k = 0; k < 6; k++) { const a = (k * Math.PI) / 3; s += `<circle cx="${f(m.x + Math.cos(a) * r * 0.42)}" cy="${f(m.y + Math.sin(a) * r * 0.42)}" r="${f(r * 0.36)}" fill="#8cc3d8"/>`; }
@@ -177,7 +273,7 @@ export function routeMap(track, riders = [], opts = {}) {
       for (const l of q.k >= 2 ? [0, 1] : [1]) {
         const c = raCell(track, p, l);
         s += `<polygon points="${cellPoly(c, RA_W)}" fill="${fill}" stroke="${fill}" stroke-width=".8"/>`;
-        const a = T(cellAt(c, c.t0, -RA_W / 2)), b = T(cellAt(c, c.t0, RA_W / 2));
+        const a = T(cellAt(c, c.t0, -RA_W / 2), zAt(p)), b = T(cellAt(c, c.t0, RA_W / 2), zAt(p));
         s += `<line x1="${f(a.x)}" y1="${f(a.y)}" x2="${f(b.x)}" y2="${f(b.y)}" stroke="${PAL.lane}" stroke-width=".9" opacity=".5"/>`;
         if (q.hazard && q.w !== 'wet') s += `<polygon points="${cellPoly(c, RA_W - 0.1)}" fill="none" stroke="${PAL.sun}" stroke-width="3"/>`;
       }
@@ -226,7 +322,7 @@ export function routeMap(track, riders = [], opts = {}) {
     const g = geom[fin];
     for (let k = 0; k < 8; k++) for (let r = 0; r < 2; r++) {
       const a = onSq(g, r * 0.12, -0.5 + k / 8), b = onSq(g, r * 0.12, -0.5 + (k + 1) / 8), c = onSq(g, (r + 1) * 0.12, -0.5 + (k + 1) / 8), d = onSq(g, (r + 1) * 0.12, -0.5 + k / 8);
-      s += `<polygon points="${[a, b, c, d].map((p) => { const t = T(p); return `${f(t.x)},${f(t.y)}`; }).join(' ')}" fill="${(k + r) % 2 ? '#fff' : PAL.ink}"/>`;
+      s += `<polygon points="${[a, b, c, d].map((p) => { const t = T(p, zAt(fin, 0)); return `${f(t.x)},${f(t.y)}`; }).join(' ')}" fill="${(k + r) % 2 ? '#fff' : PAL.ink}"/>`;
     }
     const fl = side(fin, 0.05, -0.75);
     s += `<g transform="translate(${f(fl.x)} ${f(fl.y)})"><rect x="-1.2" y="-22" width="2.4" height="22" fill="${PAL.ink}"/><path d="M1 -22 h14 v9 h-14z" fill="${PAL.red}"/></g>`;
@@ -234,6 +330,11 @@ export function routeMap(track, riders = [], opts = {}) {
   geom.forEach((g, p) => {
     const q = sq[p];
     const w = sqWidth(q);
+    if (tilt && q.w === 'wet' && sq[p - 1]?.w !== 'wet') {
+      // a rain cloud hanging over the wet stretch
+      const c = pt(geom[Math.min(p + 2, geom.length - 1)], 0.5, 0), k = U / 40;
+      s += `<g transform="translate(${f(c.x)} ${f(c.y - U * 1.1)}) scale(${f(k)})" opacity=".92" pointer-events="none"><g stroke="${PAL.ink}" stroke-width="1.6"><ellipse cx="-14" cy="2" rx="13" ry="9" fill="#9aa9b6"/><ellipse cx="13" cy="2" rx="14" ry="10" fill="#9aa9b6"/><ellipse cx="0" cy="-6" rx="15" ry="12" fill="#b4c0c9"/></g><rect x="-26" y="2" width="52" height="9" fill="#9aa9b6"/><line x1="-27" y1="11" x2="27" y2="11" stroke="${PAL.ink}" stroke-width="1.6"/><g stroke="#4f7fa6" stroke-width="2" stroke-linecap="round"><line x1="-18" y1="16" x2="-22" y2="25"/><line x1="-8" y1="20" x2="-12" y2="29"/><line x1="2" y1="16" x2="-2" y2="25"/><line x1="12" y1="20" x2="8" y2="29"/><line x1="22" y1="16" x2="18" y2="25"/></g></g>`;
+    }
     if (q.w) { const c = side(p, 0.5, -(w / 2 + 0.35)); s += `<text x="${f(c.x)}" y="${f(c.y + 4)}" font-size="12" text-anchor="middle">${{ tail: '⏩', head: '⏪', cross: '↔', wet: '💧' }[q.w]}</text>`; }
     const toGo = fin - p;
     if (opts.numbers !== false && !small && toGo > 0 && toGo % 10 === 0 && p >= 5) { const c = side(p, 0.5, w / 2 + 0.38); s += `<text x="${f(c.x)}" y="${f(c.y + 4)}" font-size="11" text-anchor="middle" fill="${PAL.ink}" font-family="'Josefin Sans',sans-serif" font-weight="800">${toGo}</text>`; }
@@ -271,7 +372,7 @@ export function routeMap(track, riders = [], opts = {}) {
     if (q.split) {
       const cell = raCell(track, rd.pos, rd.lane === 0 ? 0 : 1);
       const tm = (cell.t0 + cell.t1) / 2;
-      c = T(cellAt(cell, tm));
+      c = T(cellAt(cell, tm), zAt(rd.pos));
       const a1 = T(cellAt(cell, tm - 0.04)), b1 = T(cellAt(cell, tm + 0.04));
       hv = b1.x - a1.x;
     } else {
