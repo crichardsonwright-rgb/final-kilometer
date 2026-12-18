@@ -253,7 +253,7 @@ export function routeMap(track, riders = [], opts = {}) {
     const c = side(t.pos, 0.5, -(sqWidth(sq[t.pos]) / 2 + 0.25));
     const wide = t.left.length > 2 ? 24 : 17;
     s += `<g transform="translate(${f(c.x)} ${f(c.y)})" pointer-events="none"><rect x="-1.2" y="-22" width="2.4" height="22" fill="${PAL.ink}"/>
-      <path d="M1 -22 h${wide} l-4 5.5 l4 5.5 h-${wide}z" fill="${t.side === 'sprint' ? '#3f9b4a' : '#fff'}" stroke="${PAL.ink}" stroke-width="1"/>
+      <path d="M1 -22 h${wide} l-4 5.5 l4 5.5 h-${wide}z" fill="${t.side === 'sprint' ? '#3f9b4a' : t.side === 'check' ? PAL.sun : '#fff'}" stroke="${PAL.ink}" stroke-width="1"/>
       ${t.side === 'mountain' ? '<circle cx="5" cy="-19" r="1.5" fill="#c62828"/><circle cx="11" cy="-14" r="1.5" fill="#c62828"/><circle cx="16" cy="-19" r="1.5" fill="#c62828"/>' : ''}
       <text x="${t.left.length > 2 ? 12 : 8.5}" y="-13.6" font-size="8.5" font-weight="800" text-anchor="middle" fill="${t.side === 'sprint' ? '#fff' : PAL.ink}" font-family="'Josefin Sans',sans-serif">${t.left.join('·')}</text></g>`;
   }

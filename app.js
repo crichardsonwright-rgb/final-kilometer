@@ -37,14 +37,37 @@ function cleanCoursePack(obj) {
   for (const c of list) {
     if (!c || typeof c.code !== 'string' || typeof c.name !== 'string') continue;
     // Pack files come from outside the app: keep only the characters a course needs, and no HTML.
-    const code = c.code.replace(/[^\w .:*,;#%\[\]+-]/g, '');
+    const clean = (x) => (typeof x === 'string' ? x.replace(/[^\w .:*,;#%\[\]+-]/g, '') : null);
+    const code = clean(c.code);
+    let code56 = clean(c.code56);
     try { E.courseFromCode(code); } catch { continue; }
-    out.push({ id: 'pk-' + String(c.id || out.length).replace(/[^\w-]/g, ''), name: plainText(c.name).slice(0, 40), group: c.group === 'single' ? 'single' : 'gt', code, note: typeof c.note === 'string' ? plainText(c.note).slice(0, 80) : '' });
+    try { if (code56) E.courseFromCode(code56); } catch { code56 = null; }
+    out.push({ id: 'pk-' + String(c.id || out.length).replace(/[^\w-]/g, ''), name: plainText(c.name).slice(0, 40), group: c.group === 'single' ? 'single' : 'gt', stage: Number.isInteger(c.stage) ? c.stage : null, code, code56, note: typeof c.note === 'string' ? plainText(c.note).slice(0, 80) : '' });
   }
   return out.length ? out : null;
 }
 function coursePack() { try { return cleanCoursePack({ format: 'fk-coursepack-1', courses: JSON.parse(localStorage.getItem(COURSEPACK_KEY)) }); } catch { return null; } }
-function packCourses() { return (coursePack() || []).map((c) => ({ ...E.courseFromCode(c.code), id: c.id, name: c.name, blurb: c.note || 'From your stage cards.', group: c.group })); }
+// big: 5 or more teams in the race, so use the card's 5-6 player side when it has one.
+function packCourses(big = false) { return (coursePack() || []).map((c) => ({ ...E.courseFromCode(big && c.code56 ? c.code56 : c.code), id: c.id, name: c.name, blurb: c.note || 'From your stage cards.', group: c.group, stage: c.stage })); }
+const teamCount = (st) => st.players.length + (st.peloton ? 1 : 0) + (st.powerhouse ? 1 : 0);
+const gtStages = (st) => packCourses(teamCount(st) >= 5).filter((c) => c.group === 'gt').sort((a, b) => (a.stage ?? 99) - (b.stage ?? 99));
+const TOUR_LENGTHS = [3, 5, 7, 9, 14, 21];
+// Pick n stages spread across the Grand Tour: keeps the order of the stage numbers.
+function autoPick(list, n) {
+  if (n >= list.length) return list.map((c) => c.id);
+  const out = [];
+  for (let i = 0; i < n; i++) out.push(list[Math.round((i * (list.length - 1)) / Math.max(1, n - 1))].id);
+  return [...new Set(out)];
+}
+function tourPickProblems(st, list) {
+  const n = st.tourLen || 5;
+  const picked = list.filter((c) => (st.tourPick || []).includes(c.id));
+  const out = [];
+  if (picked.length !== n) out.push(`Pick ${n} stages (${picked.length} picked).`);
+  if (picked.filter((c) => c.tt === 'ttt').length > 1) out.push('Only one team time trial per tour.');
+  if (n !== 21 && picked.filter((c) => c.tt === 'itt').length > 1) out.push('Only one individual time trial, unless it is the full 21 stages.');
+  return out;
+}
 
 let g = null; // current game
 let ui = { screen: 'home' };
@@ -99,14 +122,17 @@ function showKey() {
 let zoom = (() => { try { return +(localStorage.getItem('fk_zoom') ?? 1); } catch { return 1; } })();
 let lastBoardOpts = {};
 let lastMap = null;
+let ttOnly = null; // time trials: only this team's riders are drawn ('-' = nobody)
 
 function ridersFor(positions, focus) {
-  return Object.values(g.riders).filter((r) => ((positions ? positions[r.id] : r)?.pos ?? -1) >= 0).map((r) => {
+  return Object.values(g.riders).filter((r) => (!ttOnly || r.team === ttOnly) && ((positions ? positions[r.id] : r)?.pos ?? -1) >= 0).map((r) => {
     const p = positions ? positions[r.id] : r;
     return { id: r.id, pos: p.pos, lane: p.lane, crashed: p.crashed, color: colorHex(E.team(g, r.team).color), letter: r.type, focus: focus === r.id, jersey: g.jerseys?.[r.id] };
   });
 }
 
+// Time-check flags on a time trial map.
+const checkTokens = () => (g.checks ? g.checks.map((pos, i) => ({ pos, side: 'check', left: [`T${i + 1}`] })) : undefined);
 function drawBoard(opts = {}) {
   lastBoardOpts = opts;
   const board = document.getElementById('board');
@@ -120,12 +146,13 @@ function drawBoard(opts = {}) {
   const focusPos = opts.focusPos ?? opts.scrollTo ?? (rs.length ? Math.max(...rs.map((r) => r.pos)) : 0);
   const rot = bestRotation(g.track, H / W);
   const scale = zoom === 0 ? 0 : zoom === 1 ? 28 : 46;
-  lastMap = routeMap(g.track, rs, { width: W, height: H, scale, rot, seed: 3, highlight: opts.highlight, ghost: opts.ghost, danger: opts.danger, tokens: opts.tokens ?? g.tokens, labels: opts.labels, clash: opts.clash });
+  const toks = opts.tokens ?? g.tokens ?? checkTokens();
+  lastMap = routeMap(g.track, rs, { width: W, height: H, scale, rot, seed: 3, highlight: opts.highlight, ghost: opts.ghost, danger: opts.danger, tokens: toks, labels: opts.labels, clash: opts.clash });
   board.innerHTML = lastMap.svg;
   board.style.width = `${Math.max(W, lastMap.width)}px`;
   const strip = document.getElementById('overview');
   if (strip) {
-    strip.innerHTML = elevationStrip(g.track, rs, { tokens: opts.tokens ?? g.tokens, width: W, height: 56 });
+    strip.innerHTML = elevationStrip(g.track, rs, { tokens: toks, width: W, height: 56 });
     strip.onclick = (ev) => { const b = strip.getBoundingClientRect(); scrollToSquare(Math.floor(((ev.clientX - b.left) / b.width) * n), true); };
   }
   const kb = document.getElementById('keyBtn');
@@ -216,6 +243,7 @@ function go(screen, extra = {}) { ui = { screen, ...extra }; render(); window.sc
 
 function render() {
   const s = ui.screen;
+  ttOnly = null;
   if (s === 'home') return renderHome();
   if (s === 'setup') return renderSetup();
   if (s === 'rules') return renderRules();
@@ -224,6 +252,7 @@ function render() {
   if (!g) return go('home');
   if (g.phase === 'place') return renderPlace();
   if (s === 'reveal') return renderReveal();
+  if (s === 'ttround') return renderTTRound();
   if (g.phase === 'over') return g.tourMode ? renderStageResults() : renderResults();
   if (g.phase === 'energy') return ui.handOpen ? renderEnergy() : renderHandoff();
   if (g.phase === 'refresh') return ui.handOpen ? renderRefresh() : renderHandoff(true);
@@ -292,7 +321,6 @@ function renderSetup() {
   const st = ui.setup;
   const usedColors = (i) => new Set(st.players.filter((_, k) => k !== i).map((p) => p.color));
   const tourMode = st.mode === 'tour';
-  if (tourMode && (!ui.tourStages || ui.tourStages.length !== (st.tourLen || 5))) ui.tourStages = E.makeTourStages(st.tourLen || 5);
   const copies = E.archetypeCopies(st.players.length);
   const takenBy = (type, id, me) => st.players.filter((p, k) => k !== me && (p.arch || {})[type] === id).length;
   const archSel = (i, type) => { const a = (st.players[i].arch || {})[type] || 'std'; const info = E.ARCHETYPES[type].find((x) => x.id === a) || E.ARCHETYPES[type][0];
@@ -309,15 +337,9 @@ function renderSetup() {
     <label class="toggle"><input type="checkbox" id="pel" ${st.peloton ? 'checked' : ''}><span>Peloton team<small>Both riders move together off one deck, with the odd surprise attack. Never tires.</small></span></label>
     <label class="toggle"><input type="checkbox" id="pow" ${st.powerhouse ? 'checked' : ''}><span>Powerhouse team<small>Flips the top card for each rider. Never tires. Tougher.</small></span></label>
   </div>
-  ${tourMode ? `<div class="panel"><h2>Tour</h2>
-    <div class="chips">${[3, 5, 7].map((n) => `<button class="chip ${(st.tourLen || 5) === n ? 'sel' : ''}" data-tlen="${n}">${n} stages</button>`).join('')}</div>
-    <label class="toggle"><input type="checkbox" id="trest" ${st.tourRest ? 'checked' : ''}><span>Rest day halfway<small>Classification leaders earn 1 tour point; everyone else sheds extra fatigue.</small></span></label>
-    ${ui.tourStages.map((t, i) => `<div class="trackopt"><b>Stage ${i + 1}: ${esc(t.name)}</b><small>${E.checkCourse(t.tiles, t.extended).length} squares${t.extended ? ' · extended' : ''}</small>${profileBar(t)}</div>`).join('')}
-    <button class="btn secondary" id="reroll">🎲 New set of stages</button>
-    <p class="hint">Points: stage podium 3/2/1. Sprint and mountain flags give classification points. At the end: overall time 3/2/1, best team time 1, sprints 2/1, mountains 2/1.</p>
-  </div>` : `<div class="panel"><h2>Course</h2>
-    ${E.TRACKS.map((t) => `<button class="trackopt ${st.trackId === t.id ? 'sel' : ''}" data-track="${t.id}"><b>${esc(t.name)}</b><small>${esc(t.blurb)}</small>${profileBar(t)}</button>`).join('')}
-    ${[['gt', 'Grand Tour stages'], ['single', 'Single races']].map(([grp, title]) => { const list = packCourses().filter((t) => t.group === grp); return list.length ? `<h2 style="margin-top:14px">${title}</h2>` + list.map((t) => `<div class="trackopt ${st.trackId === t.id ? 'sel' : ''}" data-track="${t.id}" role="button"><b>${esc(t.name)}</b><small>${esc(t.blurb)} · ${E.checkCourse(t.tiles, t.extended).length} squares · tiles ${esc(E.tileCodesOf(t.tiles))}</small>${profileBar(t)}
+  ${tourMode ? tourPanel(st) : `<div class="panel"><h2>Course</h2>
+    ${coursePack() ? '' : '<p class="hint">Load your course pack from the main menu to race the Grand Tour stages and single races.</p>'}
+    ${[['single', 'Single races'], ['gt', 'Grand Tour stages']].map(([grp, title]) => { const list = packCourses(teamCount(st) >= 5).filter((t) => t.group === grp); return list.length ? `<h2 style="margin-top:14px">${title}</h2>` + list.map((t) => `<div class="trackopt ${st.trackId === t.id ? 'sel' : ''}" data-track="${t.id}" role="button"><b>${esc(t.name)}</b><small>${esc(t.blurb)} · ${E.checkCourse(t.tiles, t.extended).length} squares · tiles ${esc(E.tileCodesOf(t.tiles))}</small>${profileBar(t)}
       <div class="row" style="margin-top:8px"><button class="mini" data-copy="${t.id}">Copy to my courses</button></div></div>`).join('') : ''; }).join('')}
     ${myCourses().length ? `<h2 style="margin-top:14px">My courses</h2>` : ''}
     ${myCourses().map((t) => `<div class="trackopt ${st.trackId === t.id ? 'sel' : ''}" data-track="${t.id}" role="button"><b>${esc(t.name)}</b><small>${E.checkCourse(t.tiles, t.extended).length} squares to the line${t.extended ? ' · extended stage' : ''}</small>${profileBar(t)}
@@ -347,13 +369,74 @@ function renderSetup() {
   app.querySelectorAll('[data-code]').forEach((el) => el.addEventListener('click', (e) => { e.stopPropagation(); showCode(myCourses().find((c) => c.id === el.dataset.code), document.getElementById('codeBox')); }));
   app.querySelectorAll('[data-gen]').forEach((el) => el.addEventListener('click', () => { ui.genStyle = el.dataset.gen; renderSetup(); }));
   app.querySelectorAll('[data-mode]').forEach((el) => el.addEventListener('click', () => { st.mode = el.dataset.mode; renderSetup(); }));
-  app.querySelectorAll('[data-tlen]').forEach((el) => el.addEventListener('click', () => { st.tourLen = +el.dataset.tlen; ui.tourStages = null; renderSetup(); }));
+  app.querySelectorAll('[data-tlen]').forEach((el) => el.addEventListener('click', () => { st.tourLen = +el.dataset.tlen; st.tourPick = autoPick(gtStages(st), st.tourLen); renderSetup(); }));
   app.querySelectorAll('[data-arch]').forEach((el) => el.addEventListener('change', () => { const [i, type] = el.dataset.arch.split(':'); st.players[+i].arch = { ...(st.players[+i].arch || {}), [type]: el.value }; renderSetup(); }));
-  if (tourMode) {
-    document.getElementById('trest').onchange = (e) => { st.tourRest = e.target.checked; };
-    document.getElementById('reroll').onclick = () => { ui.tourStages = null; renderSetup(); };
-  } else bindCourseTools(st);
+  if (tourMode) bindTourPanel(st);
+  else bindCourseTools(st);
   bindSetupRest(st);
+}
+
+// ---- Grand Tour menu: length, rest day, stage picker with race totals, and points settings ----
+const SCORE_ROWS = [['podium', 'Stage podium (1st, 2nd, 3rd…)'], ['rest', 'Rest day: each classification leader'], ['gc', 'End: overall time (yellow)'], ['team', 'End: best team time'], ['sprint', 'End: sprint classification (green)'], ['mountain', 'End: mountain classification (polka dot)']];
+function tourPanel(st) {
+  const n = st.tourLen || 5;
+  const list = gtStages(st);
+  if (!list.length) return `<div class="panel"><h2>Grand Tour</h2><p class="hint">Load your course pack from the main menu first: the tour is built from your Grand Tour stage cards.</p></div>`;
+  if (!st.tourPick || !st.tourPick.every((id) => list.some((c) => c.id === id))) st.tourPick = autoPick(list, n);
+  const picked = list.filter((c) => st.tourPick.includes(c.id));
+  const stats = Object.fromEntries(list.map((c) => [c.id, E.stageStats(c)]));
+  const tot = picked.reduce((a, c) => { const x = stats[c.id]; a.sq += x.squares; a.sp += x.sprint; a.mt += x.mountain; a.ext += x.extended ? 1 : 0; a.sum += x.summit ? 1 : 0; a.tt += x.tt ? 1 : 0; return a; }, { sq: 0, sp: 0, mt: 0, ext: 0, sum: 0, tt: 0 });
+  const restOn = n > 7 || (n === 7 && st.tourRest);
+  const restAt = E.restDayAfter(picked.length || n);
+  const probs = tourPickProblems(st, list);
+  const tag = (x) => [x.tt === 'ttt' ? 'TTT' : x.tt === 'itt' ? 'ITT' : '', x.extended ? 'Ext' : '', x.summit ? '⛰ finish' : ''].filter(Boolean).join(' · ');
+  const sc = E.cleanScoring(st.scoring);
+  return `<div class="panel"><h2>Grand Tour</h2>
+    <p class="hint">Number of stages</p>
+    <div class="chips">${TOUR_LENGTHS.map((k) => `<button class="chip ${n === k ? 'sel' : ''}" data-tlen="${k}">${k}</button>`).join('')}</div>
+    ${n < 7 ? '<p class="hint">No rest day on tours shorter than 7 stages.</p>' : n === 7 ? `<label class="toggle"><input type="checkbox" id="trest" ${st.tourRest ? 'checked' : ''}><span>Rest day after stage ${restAt + 1}<small>Classification leaders earn tour points; everyone else sheds extra fatigue.</small></span></label>` : `<p class="hint"><b>Rest day after stage ${restAt + 1}</b> (compulsory on tours longer than 7 stages).</p>`}
+    <h2 style="margin-top:14px">Pick your stages</h2>
+    <p class="hint">Tap stages to add or remove them. They're raced in stage-number order. One team time trial per tour, and one individual time trial unless you ride all 21.</p>
+    <div class="stagegrid">${list.map((c) => { const x = stats[c.id]; const on = st.tourPick.includes(c.id); return `<button class="stagepick ${on ? 'sel' : ''}" data-pick="${c.id}"><b>${c.stage ?? esc(c.name)}</b><small>${x.squares} sq${tag(x) ? '<br>' + tag(x) : ''}<br>${x.sprint ? `🟢${x.sprint} ` : ''}${x.mountain ? `⛰${x.mountain}` : ''}</small></button>`; }).join('')}</div>
+    <div class="row"><button class="btn secondary" id="tpAuto">Pick for me</button><button class="btn secondary" id="tpClear">Clear</button></div>
+    <div class="box tourtot"><b>Your tour</b>${probs.length ? `<div class="bad">${probs.map(esc).join('<br>')}</div>` : ''}
+      <table class="sheet-t"><tbody>
+        <tr><td>Stages</td><td class="num">${picked.length}${picked.length ? ` (${picked.map((c) => c.stage).join(', ')})` : ''}</td></tr>
+        <tr><td>Total distance</td><td class="num">${tot.sq} squares</td></tr>
+        <tr><td>Sprint points on offer</td><td class="num">${tot.sp}</td></tr>
+        <tr><td>Mountain points on offer</td><td class="num">${tot.mt}</td></tr>
+        <tr><td>Summit finishes</td><td class="num">${tot.sum}</td></tr>
+        <tr><td>Extended stages</td><td class="num">${tot.ext}</td></tr>
+        <tr><td>Time trials</td><td class="num">${tot.tt}</td></tr>
+        <tr><td>Rest day</td><td class="num">${restOn && picked.length > restAt + 1 ? `after stage ${restAt + 1} of ${picked.length}` : 'none'}</td></tr>
+      </tbody></table></div>
+    <details class="box"><summary><b>Grand Tour settings: tour points</b></summary>
+      <p class="hint">Points for each place, separated by commas (e.g. 3,2,1). Use 0 to switch a category off.</p>
+      ${SCORE_ROWS.map(([k, label]) => `<label class="field">${label}<input type="text" inputmode="numeric" data-score="${k}" value="${k === 'rest' ? sc.rest : sc[k].join(',')}" style="width:100%;font:inherit;font-size:16px;border-radius:10px;border:1px solid var(--line);padding:6px"></label>`).join('')}
+      <div class="row"><button class="mini" id="scoreReset">Back to the standard points</button></div>
+    </details>
+  </div>`;
+}
+function bindTourPanel(st) {
+  const list = gtStages(st);
+  const tr = document.getElementById('trest');
+  if (tr) tr.onchange = (e) => { st.tourRest = e.target.checked; renderSetup(); };
+  app.querySelectorAll('[data-pick]').forEach((el) => el.addEventListener('click', () => {
+    const id = el.dataset.pick; const cur = new Set(st.tourPick || []);
+    if (cur.has(id)) cur.delete(id); else cur.add(id);
+    st.tourPick = list.filter((c) => cur.has(c.id)).map((c) => c.id);
+    renderSetup();
+  }));
+  const a = document.getElementById('tpAuto'); if (a) a.onclick = () => { st.tourPick = autoPick(list, st.tourLen || 5); renderSetup(); };
+  const c = document.getElementById('tpClear'); if (c) c.onclick = () => { st.tourPick = []; renderSetup(); };
+  app.querySelectorAll('[data-score]').forEach((el) => el.addEventListener('change', () => {
+    const k = el.dataset.score;
+    const vals = el.value.split(/[,\s]+/).filter(Boolean).map(Number);
+    st.scoring = { ...E.cleanScoring(st.scoring), [k]: k === 'rest' ? vals[0] : vals };
+    st.scoring = E.cleanScoring(st.scoring);
+    el.value = k === 'rest' ? st.scoring.rest : st.scoring[k].join(',');
+  }));
+  const r = document.getElementById('scoreReset'); if (r) r.onclick = () => { st.scoring = null; renderSetup(); };
 }
 
 function bindCourseTools(st) {
@@ -394,14 +477,18 @@ function bindSetupRest(st) {
     st.players.forEach((p, i) => { p.name = p.name.trim() || `Player ${i + 1}`; });
     try { localStorage.setItem(SETUP_KEY, JSON.stringify(st)); } catch {}
     if (st.mode === 'tour') {
-      const n = ui.tourStages.length;
-      tour = E.newTour({ players: st.players, peloton: st.peloton, powerhouse: st.powerhouse, weather: st.weather, startFatigue: st.startFatigue, stages: ui.tourStages, restAfter: st.tourRest ? [Math.ceil(n / 2) - 1] : [] });
+      const list = gtStages(st);
+      if (tourPickProblems(st, list).length) { renderSetup(); return; }
+      const stages = list.filter((c) => st.tourPick.includes(c.id));
+      const n = stages.length;
+      const rest = n > 7 || (n === 7 && st.tourRest);
+      tour = E.newTour({ players: st.players, peloton: st.peloton, powerhouse: st.powerhouse, weather: st.weather, startFatigue: st.startFatigue, stages, restAfter: rest ? [E.restDayAfter(n)] : [], scoring: E.cleanScoring(st.scoring) });
       g = E.startStage(tour);
       saveTour();
     } else {
       tour = null;
       clearTour();
-      const course = myCourses().find((c) => c.id === st.trackId) || packCourses().find((c) => c.id === st.trackId);
+      const course = myCourses().find((c) => c.id === st.trackId) || packCourses(teamCount(st) >= 5).find((c) => c.id === st.trackId) || packCourses()[0] || myCourses()[0];
       g = E.newGame(course ? { ...st, course } : st);
     }
     save();
@@ -483,6 +570,7 @@ function renderEnergy() {
   if (pending) ui.activeRider = pending.id;
   const active = ui.activeRider ? g.riders[ui.activeRider] : null;
   const bothDone = rs.every((r) => r.played != null);
+  if (g.tt) ttOnly = t.id;
   let body = '';
   let boardOpts = { focusPos: Math.max(...rs.map((r) => r.pos)) };
   if (bothDone) {
@@ -494,7 +582,7 @@ function renderEnergy() {
       <div class="riderpick">${rs.map((r) => `<button class="ridercard ${r.played != null ? 'done' : ''}" data-rider="${r.id}" ${r.played != null ? 'disabled' : ''}>
         <svg viewBox="-16 -34 32 36" width="40" aria-hidden="true">${cyclist(0, 0, colorHex(t.color))}</svg>
         <b>${RIDER_NAME[r.type]}${r.played != null ? ' ✓' : ''}</b><small>${RIDER_DESC[r.type]}<br>${deckInfo(r)}<br>Draws ${E.drawCount(g, r)}${r.crashed ? '<br><b class="bad">Crashed: -2 this round</b>' : ''}</small></button>`).join('')}</div>
-      <p class="hint">Draw for one rider, keep one card, then do the other.</p>`;
+      <p class="hint">Draw for one rider, keep one card, then do the other.</p>${g.tt ? ttNotes(t) : ''}`;
   } else {
     const hand = active.hand;
     const sel = ui.sel;
@@ -527,7 +615,49 @@ function renderEnergy() {
   const keep = document.getElementById('keep');
   if (keep) keep.onclick = () => { E.chooseCard(g, active.id, ui.sel); ui.sel = null; ui.activeRider = null; save(); render(); };
   const done = document.getElementById('done');
-  if (done) done.onclick = () => { E.finishEnergy(g); save(); ui.handOpen = false; render(); };
+  if (done) done.onclick = () => {
+    E.finishEnergy(g);
+    if (g.tt) { g.splitSeen[t.id] = g.splits.length; save(); const L = g.ttLast; go('reveal', { ev: L.ev, before: L.before, round: L.round, ttTeam: L.team }); return; }
+    save(); ui.handOpen = false; render();
+  };
+}
+
+// Time trials: what this team learns privately at the start of its turn.
+function splitHtml(t, sp) {
+  const gap = (n) => (n > 0 ? `<b>+${n}</b> ahead` : n < 0 ? `<b>${n}</b> behind` : 'level');
+  const rows = E.splitTable(g, sp, t.id);
+  const name = (tid) => esc(E.team(g, tid).name);
+  const dot = (tid) => `<span class="dot" style="background:${colorHex(E.team(g, tid).color)}"></span>`;
+  if (g.tt === 'ttt') return `<div class="box"><b>⏱ Time check ${sp.k}</b> <small class="hint">(gaps in squares to your last rider)</small><table class="sheet-t"><tbody>${rows.sort((a, b) => b.gap - a.gap).map((r) => `<tr><td>${dot(r.team)}${name(r.team)}</td><td class="num">${gap(r.gap)}</td></tr>`).join('')}</tbody></table></div>`;
+  const mine = t.riders.map((id) => g.riders[id]);
+  return `<div class="box"><b>⏱ Time check ${sp.k}</b> <small class="hint">(gaps in squares)</small><table class="sheet-t"><thead><tr><th></th>${mine.map((r) => `<th class="num">vs your ${RIDER_NAME[r.type]}</th>`).join('')}</tr></thead><tbody>${rows.sort((a, b) => b.gaps[0] - a.gaps[0]).map((r) => `<tr><td>${dot(r.team)}${name(r.team)} ${g.riders[r.rider].type}</td>${r.gaps.map((x) => `<td class="num">${gap(x)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+}
+function ttNotes(t) {
+  let out = '';
+  const last = g.log.at(-1);
+  const fat = last ? last.ev.find((e) => e.type === 'fatigue') : null;
+  const mine = fat ? fat.riders.filter((id) => g.riders[id].team === t.id) : [];
+  if (mine.length) out += `<div class="box">😮‍💨 ${g.tt === 'itt' ? 'Highest card last round' : 'Open road last round'}: exhaustion card for your ${mine.map((id) => RIDER_NAME[g.riders[id].type]).join(' and ')}.</div>`;
+  for (const sp of g.splits.filter((x) => x.k > (g.splitSeen[t.id] || 0))) out += splitHtml(t, sp);
+  return out;
+}
+function renderTTRound() {
+  const { ev, round } = ui;
+  ttOnly = '-';
+  const lines = [];
+  for (const e of ev) {
+    if (e.type === 'crossed') lines.push(`🏁 ${tokenHtml(g.riders[e.rider])}${esc(riderLabel(g.riders[e.rider]))} finishes in ${E.formatTime(e.time)}`);
+    if (e.type === 'split') lines.push(`⏱ <b>Time check ${e.k}</b> reached. Each team sees its gaps at the start of its next turn.`);
+    if (e.type === 'fatigue' && e.itt) lines.push('😮‍💨 Exhaustion cards go to the riders who played the highest Rouleur and Sprinter cards. Each team finds out on its next turn.');
+  }
+  const body = `<div class="ptitle">Round ${round} done</div><div class="log">${lines.map((l) => `<div>${l}</div>`).join('') || '<div>The clock ticks on.</div>'}</div>
+    <button class="btn" id="next">${g.phase === 'over' ? (g.tourMode ? 'Stage results' : 'See the results') : 'Next round'}</button>`;
+  app.innerHTML = stage(header(g.track.name, `ROUND ${round}`), body);
+  bindMenu();
+  const draw = () => drawBoard({});
+  bindStage(draw);
+  draw();
+  document.getElementById('next').onclick = () => go('game');
 }
 
 function renderRefresh() {
@@ -557,6 +687,17 @@ function renderRefresh() {
 }
 
 function renderReadyToReveal() {
+  if (g.tt) {
+    ttOnly = '-';
+    app.innerHTML = stage(header(g.track.name, `ROUND ${g.round}`), `<div class="ptitle">Everyone has ridden round ${g.round}</div><p class="hint">Put the phone where everyone can see it. Nobody's riders are shown in a time trial.</p>
+      <button class="btn" id="rev">Finish the round</button>`);
+    bindMenu();
+    const draw = () => drawBoard({});
+    bindStage(draw);
+    draw();
+    document.getElementById('rev').onclick = () => { const round = g.round; const ev = E.resolveRound(g); save(); go('ttround', { ev, round }); };
+    return;
+  }
   const body = `<div class="ptitle">All cards are in</div><p class="hint">Put the phone where everyone can see it.</p>
     <button class="btn" id="rev">Reveal and race!</button>`;
   app.innerHTML = stage(header(g.track.name, `ROUND ${g.round}`), body);
@@ -575,6 +716,7 @@ function renderReadyToReveal() {
 
 async function renderReveal() {
   const { ev, before, round } = ui;
+  if (ui.ttTeam) ttOnly = ui.ttTeam;
   const pos = JSON.parse(JSON.stringify(before));
   const cards = ev.find((e) => e.type === 'reveal').cards;
   const order = E.ranking({ riders: Object.fromEntries(Object.entries(before).map(([id, p]) => [id, { id, ...p }])) });
@@ -595,6 +737,7 @@ async function renderReveal() {
   const nextBtn = document.getElementById('next');
   nextBtn.onclick = () => { ui.anim = null; go('game'); };
   if (g.tourMode && g.phase === 'over') nextBtn.textContent = 'Stage results';
+  if (ui.ttTeam) nextBtn.textContent = 'Hide my riders';
   await wait(500);
   for (const e of ev) {
     if (ui.anim !== token) return;
@@ -671,7 +814,7 @@ function renderResults() {
     <div class="wintitle">${esc(E.team(g, ranked[0].team).name)} wins!</div>
     <div class="winsub">${RIDER_NAME[ranked[0].type].toUpperCase()} · ROUND ${g.round}</div>
     <div class="podium">${podium}</div>
-    <ol class="results">${ranked.map((r) => `<li>${tokenHtml(r)}${esc(riderLabel(r))} <small class="hint">${r.pos >= fin ? `+${r.pos - fin + 1} past the line` : `${fin - r.pos} short`}</small></li>`).join('')}</ol>
+    <ol class="results">${ranked.map((r) => `<li>${tokenHtml(r)}${esc(riderLabel(r))} <small class="hint">${g.timed ? E.formatTime(r.stageTime) : r.pos >= fin ? `+${r.pos - fin + 1} past the line` : `${fin - r.pos} short`}</small></li>`).join('')}</ol>
     <button class="btn" id="again">Rematch</button>
     <button class="btn secondary" id="home">Main menu</button>
     ${boardHtml({ maxH: '46vh' })}`;
@@ -802,14 +945,19 @@ function renderRules() {
   <li>Riders on the split lanes move first, the one closest to the exit first (inner lane first on a tie). Then everyone else moves as usual.</li>
   <li>Riders on the last 2-lane square get slipstream from both lanes, the frontmost rider first, inner lane first. A rider on one split lane never gives or gets slipstream from the other lane. Fatigue works the same way.</li></ul>
   <h3>Tours</h3>
-  <p>A tour is 3, 5 or 7 stages in a row. In a tour stage everyone rides to the line. Riders who cross in the same group share a time from the timing scale past the line (the further past, the quicker). Anyone still racing gets 1 minute added each round after the first finisher.</p>
-  <ul><li><b>Tour points:</b> stage podium 3/2/1.</li>
+  <p>A tour is 3, 5, 7, 9, 14 or 21 stages picked from your Grand Tour stage cards. In a tour stage everyone rides to the line. Riders who cross in the same group share a time from the timing scale past the line (the further past, the quicker). Anyone still racing gets 1 minute added each round after the first finisher.</p>
+  <ul><li><b>Tour points:</b> stage podium 3/2/1. All tour points can be changed under Grand Tour settings.</li>
   <li><b>Flags on the map:</b> green flags are sprints, white-with-red-dots are mountains. The first riders past take 5/3/1 (big flag) or 2/1 (small flag) classification points.</li>
   <li><b>Between stages:</b> played cards return to the deck, and each rider throws away half their fatigue cards (rounded down). The rest carry over.</li>
   <li><b>Jerseys:</b> yellow for lowest total time, green for most sprint points, polka-dot for most mountain points. A rider wears only one.</li>
-  <li><b>Rest day (optional):</b> leaders of each classification get 1 tour point; everyone else sheds fatigue again.</li>
+  <li><b>Rest day:</b> none under 7 stages, optional at 7, and one compulsory rest day just past halfway on longer tours. Leaders of each classification get 1 tour point; everyone else sheds fatigue again.</li>
   <li><b>End of tour:</b> overall time 3/2/1, best team time 1, sprints 2/1, mountains 2/1. Most tour points wins.</li>
   <li>The team with the fewest tour points places their riders first on the next start grid.</li></ul>
+  <h3>Time trials (stages 1 and 10)</h3>
+  <p>Everyone starts on the front square and races the clock. Each team chooses its cards and then rides straight away, seeing only its own riders. The others look away. Teams never block each other or give each other slipstream, and any number can share a square. The stage runs until everyone is home.</p>
+  <ul><li><b>Team time trial:</b> teammates still slipstream and block each other, and a rider with open road ahead gets an exhaustion card. Both riders take the time of the slower one, and each team can win only one podium place.</li>
+  <li><b>Individual time trial:</b> every rider is alone, with no slipstream at all. Each round, the Rouleur and the Sprinter who played the highest card each take an exhaustion card (ties all take one). Each rider is timed separately.</li>
+  <li><b>Time checks:</b> three amber flags (T1–T3), usually at the tops of climbs. When the first rider reaches one, each team sees privately, on its next turn, how many squares every other rider is ahead or behind.</li></ul>
   <h3>Reading the map</h3>
   <p>The strip at the top is the whole stage: its height shows climbs and descents and the little riders show where everyone is. Tap it to jump there. Under it, switch the route map between Whole, Normal and Close-up, and tap Map key for what the colours and symbols mean. Pull the card drawer down with its handle to see more of the road.</p>
   </div><button class="btn" id="back">Back</button>`;

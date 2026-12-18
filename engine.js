@@ -520,8 +520,9 @@ function planPieces({ style, summit, extended, sharp, roundabouts }, rng) {
 // Share codes. FK2:name:tiles[:points]; tiles like 7B, 15AL, ~S------ (custom), F- / Fu (finish).
 export function courseToCode(def) {
   const name0 = encodeURIComponent(def.name).replace(/[.:]/g, (c) => '%' + c.charCodeAt(0).toString(16));
-  const pts0 = (def.points || []).map((p) => `${p.pos}${p.side === 'sprint' ? 's' : 'm'}${p.size === 'major' ? 'M' : 'm'}`).join(',');
-  if (def.tiles.every((t) => t.tc || t.k === 'finish')) return `FK3${def.extended ? 'x' : ''}:${name0}:${def.tiles.filter((t) => t.tc).map((t) => t.tc).join('.')}${pts0 ? ':' + pts0 : ''}`;
+  const pts0 = [...(def.points || []).map((p) => `${p.pos}${p.side === 'sprint' ? 's' : 'm'}${p.size === 'major' ? 'M' : 'm'}`), ...(def.refreshAt >= 0 ? [`${def.refreshAt}R`] : []), ...(def.noPoints && !def.points?.length ? ['none'] : [])].join(',');
+  const flags = (def.extended ? 'x' : '') + (def.tt === 'ttt' ? 't' : def.tt === 'itt' ? 'i' : '');
+  if (def.tiles.every((t) => t.tc || t.k === 'finish')) return `FK3${flags}:${name0}:${def.tiles.filter((t) => t.tc).map((t) => t.tc).join('.')}${pts0 ? ':' + pts0 : ''}`;
   const tl = def.tiles.map((t) => (t.k === 'finish' ? 'F' + (t.t[0] === 'up' ? 'u' : '-') : t.pc ? `${t.pc}${t.side}${t.turn || ''}` : `~${t.s}${t.ter}${t.turn || ''}`)).join('.');
   const pts = (def.points || []).map((p) => `${p.pos}${p.side === 'sprint' ? 's' : 'm'}${p.size === 'major' ? 'M' : 'm'}`).join(',');
   const name = encodeURIComponent(def.name).replace(/[.:]/g, (c) => '%' + c.charCodeAt(0).toString(16));
@@ -530,8 +531,11 @@ export function courseToCode(def) {
 export function courseFromCode(code) {
   code = String(code).trim();
   if (/^FK1/.test(code)) return migrateCourse(courseFromCodeV1(code));
-  const m3 = code.match(/^FK3(x?):([^:]*):([^:]+)(?::([^:]*))?$/);
-  if (m3) return { id: `c-${Date.now().toString(36)}`, name: decodeURIComponent(m3[2]).slice(0, 30) || 'Shared course', blurb: 'Course from tile codes.', tiles: parseTileCodes(m3[3].replace(/\./g, ' ')), extended: m3[1] === 'x', ...parsePoints(m3[4]) };
+  const m3 = code.match(/^FK3([xti]{0,2}):([^:]*):([^:]+)(?::([^:]*))?$/);
+  if (m3) {
+    const tt = m3[1].includes('t') ? { tt: 'ttt' } : m3[1].includes('i') ? { tt: 'itt' } : {};
+    return { id: `c-${Date.now().toString(36)}`, name: decodeURIComponent(m3[2]).slice(0, 30) || 'Shared course', blurb: 'Course from tile codes.', tiles: parseTileCodes(m3[3].replace(/\./g, ' ')), extended: m3[1].includes('x'), ...tt, ...parsePoints(m3[4]) };
+  }
   if (!/^FK/.test(code) && /^[\s\w*#\[\]▶►>.,;]+$/.test(code)) return { id: `c-${Date.now().toString(36)}`, name: 'Tile-code course', blurb: 'Course from tile codes.', tiles: parseTileCodes(code), extended: false };
   const m = code.match(/^FK2(x?):([^:]*):([^:]+)(?::([^:]*))?$/);
   if (!m) throw new Error('That is not a course code.');
@@ -552,13 +556,19 @@ export function courseFromCode(code) {
   if (!tiles.some((t) => t.k === 'finish')) throw new Error('Course code has no finish.');
   return { id: `c-${Date.now().toString(36)}`, name: decodeURIComponent(m[2]).slice(0, 30) || 'Shared course', blurb: 'Custom course.', tiles, extended: m[1] === 'x', ...parsePoints(m[4]) };
 }
+// Points part: 23sM (sprint, major pile on square 23), 40mm (mountain, minor), 31R (refresh token), none (no points).
 function parsePoints(str) {
-  const points = (str || '').split(',').filter(Boolean).map((x) => {
-    const k = x.match(/^(\d+)([sm])([Mm])$/);
+  const out = {}, points = [];
+  for (const x of (str || '').split(',').filter(Boolean)) {
+    let k;
+    if (x === 'none') { out.noPoints = true; continue; }
+    if ((k = x.match(/^(\d+)R$/))) { out.refreshAt = +k[1]; continue; }
+    k = x.match(/^(\d+)([sm])([Mm])$/);
     if (!k) throw new Error('Course code is damaged.');
-    return { pos: +k[1], side: k[2] === 's' ? 'sprint' : 'mountain', size: k[3] === 'M' ? 'major' : 'minor' };
-  });
-  return points.length ? { points } : {};
+    points.push({ pos: +k[1], side: k[2] === 's' ? 'sprint' : 'mountain', size: k[3] === 'M' ? 'major' : 'minor' });
+  }
+  if (points.length) out.points = points;
+  return out;
 }
 
 // Version 1 codes and saved courses (free-painted tiles) are converted to custom pieces.
@@ -636,14 +646,15 @@ export function buildTrack(def, weatherOn, rng = Math.random) {
     });
   }
   let refresh = -1;
-  if (def.extended) {
+  if (def.extended && def.refreshAt >= START_ZONE && def.refreshAt < finish) refresh = def.refreshAt;
+  else if (def.extended) {
     const firstFeed = squares.findIndex((q) => q.t === 'supply');
     if (firstFeed >= 0) { refresh = firstFeed; while (squares[refresh + 1]?.t === 'supply') refresh++; }
     else refresh = Math.round((START_ZONE + finish) / 2);
   }
-  const track = { id: def.id, name: def.name, squares, finish, refresh };
+  const track = { id: def.id, name: def.name, squares, finish, refresh, ...(def.tt ? { tt: def.tt } : {}) };
   const tcCourse = (def.tiles || []).some((t) => t.tc);
-  const pts = (def.points?.length ? def.points : tcCourse && finish > 0 ? gtPoints(def.tiles, squares, finish) : []).filter((p) => p.pos >= START_ZONE && p.pos <= finish);
+  const pts = (def.tt || def.noPoints ? [] : def.points?.length ? def.points : tcCourse && finish > 0 ? gtPoints(def.tiles, squares, finish) : []).filter((p) => p.pos >= START_ZONE && p.pos <= finish);
   if (pts.length) track.points = pts;
   return attachGeom(track, def);
 }
@@ -764,6 +775,14 @@ export function newGame(opts, rng = Math.random) {
   }
   const g = { v: 1, opts, track, teams, riders, round: 0, phase: 'place', log: [], placeQueue: [], energyIdx: 0, events: [], result: null };
   if (opts.tourMode) { g.tourMode = true; g.finishOrder = []; g.tokens = tourTokens(track); g.jerseys = opts.jerseys || {}; }
+  if (track.tt) {
+    // Time trial: everyone starts on the front square of the grid, and the stage runs until all are home.
+    g.tt = track.tt; g.timed = true; g.finishOrder ||= []; g.tokens = null;
+    g.checks = ttChecks(track); g.splits = []; g.splitSeen = {};
+    for (const r of Object.values(riders)) place(ttView(g, r), r.id, START_ZONE - 1);
+    startRound(g);
+    return g;
+  }
   // Bots line up first, as far forward as possible.
   for (const t of teams.filter((t) => t.kind !== 'human')) {
     const order = t.kind === 'muscle' ? [`${t.id}-S`, `${t.id}-R`] : t.riders;
@@ -880,6 +899,7 @@ export function chooseCard(g, riderId, idx) {
 export function finishEnergy(g) {
   const t = humanTeams(g)[g.energyIdx];
   if (activeRiders(g, t).some((r) => r.played == null)) throw new Error('Pick both cards');
+  if (g.tt) g.ttLast = ttRideTeam(g, t);
   g.energyIdx += 1;
   skipFinishedTeams(g);
 }
@@ -919,9 +939,9 @@ export function resolveRound(g, rng = Math.random) {
   ev.push({ type: 'reveal', cards: Object.fromEntries(onTrack(g).map((r) => [r.id, r.played])) });
   const before = Object.fromEntries(onTrack(g).map((r) => [r.id, r.pos]));
   // Movement: frontmost first, right lane (lane 0) first.
-  const order = onTrack(g).sort((a, b) => b.pos - a.pos || a.lane - b.lane);
+  const order = onTrack(g).filter((r) => !r.ttMoved).sort((a, b) => b.pos - a.pos || a.lane - b.lane);
   for (const r of order) {
-    const res = moveRider(g, r, cardValue(r.played), r.played);
+    const res = moveRider(ttView(g, r), r, cardValue(r.played), r.played);
     ev.push({ type: 'move', rider: r.id, ...res });
     if (hasPower(r.played, 'R')) {
       let i = r.recycle.indexOf('F');
@@ -932,8 +952,11 @@ export function resolveRound(g, rng = Math.random) {
   }
   // Played cards leave the game (nothing to do: human played cards are simply dropped).
   // Slipstream.
-  const noGive = onTrack(g).filter((r) => hasPower(r.played, 'B')).flatMap((b) => ridersAt(g, b.pos).map((x) => x.id));
-  for (const s of slipstream(g, noGive)) ev.push({ type: 'slip', ...s });
+  if (g.tt) for (const s of ttSlipstream(g, order)) ev.push({ type: 'slip', ...s });
+  else {
+    const noGive = onTrack(g).filter((r) => hasPower(r.played, 'B')).flatMap((b) => ridersAt(g, b.pos).map((x) => x.id));
+    for (const s of slipstream(g, noGive)) ev.push({ type: 'slip', ...s });
+  }
   // Tokens (tour stages): riders reaching a sprint or mountain point.
   if (g.tokens) {
     for (const pile of g.tokens) {
@@ -949,7 +972,7 @@ export function resolveRound(g, rng = Math.random) {
   }
   // Tour stages: finish times for riders crossing the line, 1-minute tokens for the rest.
   let crossedNow = [];
-  if (g.tourMode) {
+  if (g.tourMode || g.timed) {
     crossedNow = onTrack(g).filter((r) => r.pos >= g.track.finish);
     if (crossedNow.length || g.finishing) {
       g.finishing = true;
@@ -967,20 +990,29 @@ export function resolveRound(g, rng = Math.random) {
   }
   // Fatigue for humans' riders with open road in front (not those past the line).
   const fatigued = [];
+  const top = g.tt === 'itt' ? ittTopCards(g) : null;
   for (const r of onTrack(g)) {
     if (team(g, r.team).kind !== 'human') continue;
     if (r.pos >= g.track.finish) continue;
     if (hasPower(r.played, 'X')) continue;
-    if (openRoadAhead(g, r)) { r.recycle.push('F'); fatigued.push(r.id); }
+    if (top ? cardValue(r.played) === top[r.type] : openRoadAhead(ttView(g, r), r)) { r.recycle.push('F'); fatigued.push(r.id); }
   }
-  if (fatigued.length) ev.push({ type: 'fatigue', riders: fatigued });
-  for (const r of Object.values(g.riders)) r.played = null;
+  if (fatigued.length) ev.push({ type: 'fatigue', riders: fatigued, ...(top ? { itt: true } : {}) });
+  if (g.tt) {
+    // Time checks: when the first rider reaches a check, everyone's gap is taken at the end of the round.
+    const k = g.splits.length;
+    if (k < g.checks.length && onTrack(g).some((r) => r.pos >= g.checks[k])) {
+      g.splits.push({ k: k + 1, at: g.checks[k], round: g.round, pos: Object.fromEntries(Object.values(g.riders).map((r) => [r.id, r.done ? r.finishPos + 100 : r.pos])) });
+      ev.push({ type: 'split', k: k + 1 });
+    }
+  }
+  for (const r of Object.values(g.riders)) { r.played = null; r.ttMoved = false; }
   for (const r of crossedNow) { r.done = true; r.finishPos = r.pos; r.pos = -100; r.lane = -1; }
   // Finish check.
-  const crossed = g.tourMode ? (onTrack(g).length ? [] : crossedNow) : onTrack(g).filter((r) => r.pos >= g.track.finish);
-  if (g.tourMode && crossed.length) {
+  const crossed = g.tourMode || g.timed ? (onTrack(g).length ? [] : crossedNow) : onTrack(g).filter((r) => r.pos >= g.track.finish);
+  if ((g.tourMode || g.timed) && crossed.length) {
     g.phase = 'over';
-    g.result = g.finishOrder.slice();
+    g.result = g.tt ? ttResult(g) : g.finishOrder.slice();
     ev.push({ type: 'stageEnd', winner: g.result[0] });
   } else if (crossed.length) {
     g.phase = 'over';
@@ -1258,6 +1290,93 @@ function bestRefreshGreedy(vals, limit) {
   return idx;
 }
 
+// ---------- Time trials (Grand Tour rules, Special Stages) ----------
+// Team time trial: each team rides as if alone on the road (slipstream and blocking only between teammates).
+// Individual time trial: every rider is alone, even from their teammate; the highest Rouleur card and the
+// highest Sprinter card each round take an exhaustion card.
+export const ttGroup = (g, r) => (g.tt === 'ttt' ? r.team : g.tt === 'itt' ? r.id : null);
+function ttView(g, r) {
+  if (!g.tt) return g;
+  const k = ttGroup(g, r);
+  return { ...g, riders: Object.fromEntries(Object.entries(g.riders).filter(([, x]) => ttGroup(g, x) === k)) };
+}
+function ttSlipstream(g, riders) {
+  const out = [], seen = new Set();
+  for (const r of riders) {
+    const k = ttGroup(g, r);
+    if (seen.has(k)) continue;
+    seen.add(k);
+    const v = ttView(g, r);
+    const noGive = Object.values(v.riders).filter((x) => !x.done && hasPower(x.played, 'B')).flatMap((b) => ridersAt(v, b.pos).map((x) => x.id));
+    out.push(...slipstream(v, noGive));
+  }
+  return out;
+}
+// A human team rides as soon as it has chosen its cards; the others never see it.
+function ttRideTeam(g, t) {
+  const rs = activeRiders(g, t).sort((a, b) => b.pos - a.pos || a.lane - b.lane);
+  const before = Object.fromEntries(rs.map((r) => [r.id, { pos: r.pos, lane: r.lane, crashed: r.crashed }]));
+  const ev = [{ type: 'reveal', cards: Object.fromEntries(rs.map((r) => [r.id, r.played])) }];
+  for (const r of rs) {
+    const res = moveRider(ttView(g, r), r, cardValue(r.played), r.played);
+    ev.push({ type: 'move', rider: r.id, ...res });
+    if (hasPower(r.played, 'R')) {
+      let i = r.recycle.indexOf('F');
+      if (i >= 0) r.recycle.splice(i, 1);
+      else if ((i = r.deck.indexOf('F')) >= 0) r.deck.splice(i, 1);
+      if (i >= 0) ev.push({ type: 'note', text: 'recover', rider: r.id });
+    }
+    r.ttMoved = true;
+  }
+  for (const s of ttSlipstream(g, rs)) ev.push({ type: 'slip', ...s });
+  return { team: t.id, round: g.round, before, ev };
+}
+function ittTopCards(g) {
+  const top = {};
+  for (const r of onTrack(g)) if (r.played != null) top[r.type] = Math.max(top[r.type] ?? 0, cardValue(r.played));
+  return top;
+}
+// Final order: by time; in a team time trial both riders take their slower rider's time.
+function ttResult(g) {
+  const ids = g.finishOrder.slice();
+  if (g.tt === 'ttt') for (const t of g.teams) {
+    const rs = t.riders.map((id) => g.riders[id]);
+    const worst = Math.max(...rs.map((r) => r.stageTime ?? 0));
+    for (const r of rs) r.stageTime = worst;
+  }
+  return ids.sort((a, b) => g.riders[a].stageTime - g.riders[b].stageTime || ids.indexOf(a) - ids.indexOf(b));
+}
+// Three time checks: the tops of the biggest climbs, else spread evenly along the course.
+export function ttChecks(track) {
+  const sq = track.squares, fin = track.finish, picks = [];
+  const tops = [];
+  for (let i = START_ZONE; i < fin; i++) {
+    if (sq[i].t !== 'up' || sq[i - 1]?.t === 'up') continue;
+    let j = i; while (j + 1 < fin && sq[j + 1].t === 'up') j++;
+    if (j + 1 < fin - 6) tops.push({ at: j + 1, len: j - i + 1 });
+  }
+  tops.sort((a, b) => b.len - a.len || a.at - b.at);
+  for (const t of tops) if (picks.length < 3 && picks.every((p) => Math.abs(p - t.at) >= 10)) picks.push(t.at);
+  for (const f of [0.5, 0.25, 0.75, 0.375, 0.625]) {
+    if (picks.length >= 3) break;
+    const at = Math.round(START_ZONE + (fin - START_ZONE) * f);
+    if (picks.every((p) => Math.abs(p - at) >= 10)) picks.push(at);
+  }
+  return picks.sort((a, b) => a - b);
+}
+// Gaps at a time check, in squares (positive = ahead of you).
+export function splitTable(g, split, teamId) {
+  const mine = g.teams.find((t) => t.id === teamId)?.riders || [];
+  const ref = g.tt === 'ttt' ? Math.min(...mine.map((id) => split.pos[id])) : null;
+  const rows = [];
+  if (g.tt === 'ttt') {
+    for (const t of g.teams) if (t.id !== teamId) rows.push({ team: t.id, gap: Math.min(...t.riders.map((id) => split.pos[id])) - ref });
+  } else {
+    for (const r of Object.values(g.riders)) if (r.team !== teamId) rows.push({ rider: r.id, team: r.team, gaps: mine.map((id) => split.pos[r.id] - split.pos[id]) });
+  }
+  return rows;
+}
+
 // ---------- Tours (multi-stage races) ----------
 // Sprint and mountain points: major pile (5/3/1) and minor pile (2/1), placed from the course profile.
 export function tourTokens(track) {
@@ -1283,7 +1402,30 @@ export function tourTokens(track) {
   return piles;
 }
 
-// opts: { players:[{name,color,arch}], peloton, powerhouse, weather, stages:[courseDef], restAfter:[stageIndex] }
+// Tour points (customisable in the Grand Tour settings): stage podium, rest-day leaders, and the end-of-tour
+// bonuses for overall time, team time, sprints and mountains.
+export const TOUR_SCORING = { podium: [3, 2, 1], rest: 1, gc: [3, 2, 1], team: [1], sprint: [2, 1], mountain: [2, 1] };
+export function cleanScoring(sc) {
+  const out = {};
+  for (const [k, def] of Object.entries(TOUR_SCORING)) {
+    const v = sc?.[k];
+    if (k === 'rest') out[k] = Number.isInteger(v) && v >= 0 && v <= 20 ? v : def;
+    else out[k] = Array.isArray(v) && v.length <= 6 && v.every((x) => Number.isInteger(x) && x >= 0 && x <= 20) ? v.slice() : def.slice();
+  }
+  return out;
+}
+const tourScoring = (tour) => cleanScoring(tour.opts.scoring);
+// Rest days: none under 7 stages, optional at 7, one compulsory day past halfway on longer tours.
+export const restDayAfter = (n) => Math.ceil(n / 2) - 1; // stage index (0-based) the rest day follows
+// What a stage offers: length, points on the flags, extended / time trial.
+export function stageStats(def) {
+  const tr = buildTrack(def, false);
+  const piles = def.tt ? [] : tourTokens(tr);
+  const sum = (side) => piles.filter((p) => p.side === side).reduce((a, p) => a + p.left.reduce((x, y) => x + y, 0), 0);
+  return { squares: tr.finish - START_ZONE, sprint: sum('sprint'), mountain: sum('mountain'), summit: tr.squares[tr.finish]?.t === 'up', extended: !!def.extended, tt: def.tt || null };
+}
+
+// opts: { players:[{name,color,arch}], peloton, powerhouse, weather, stages:[courseDef], restAfter:[stageIndex], scoring }
 export function newTour(opts) {
   return { v: 1, opts, idx: 0, carry: null, history: [], lastOrder: [], teams: {}, riders: {}, jerseys: {}, done: false, bonus: null };
 }
@@ -1321,12 +1463,18 @@ const teamOf = (riderId) => riderId.replace(/-[RS]$/, '');
 // Record a finished stage and prepare decks for the next one. Returns a summary for the results screen.
 export function finishStage(tour, g, rng = Math.random) {
   const order = g.result;
+  const sc = tourScoring(tour);
   const rows = order.map((id, i) => {
     const r = g.riders[id];
     const sprint = (r.tok || []).filter((t) => t.side === 'sprint').reduce((a, t) => a + t.v, 0);
     const mountain = (r.tok || []).filter((t) => t.side === 'mountain').reduce((a, t) => a + t.v, 0);
-    return { id, team: r.team, type: r.type, place: i + 1, time: r.stageTime, podium: i < 3 ? 3 - i : 0, sprint, mountain };
+    return { id, team: r.team, type: r.type, place: i + 1, time: r.stageTime, podium: sc.podium[i] || 0, sprint, mountain };
   });
+  if (g.tt === 'ttt') {
+    // Team time trial: each team can take at most one podium token.
+    const seen = new Set(); let k = 0;
+    for (const row of rows) { row.podium = 0; if (!seen.has(row.team)) { seen.add(row.team); row.podium = sc.podium[k] || 0; k++; } }
+  }
   for (const t of g.teams) tour.teams[t.id] ||= { name: t.name, color: t.color, kind: t.kind, podium: 0, rest: 0, bonus: 0 };
   for (const row of rows) {
     const tr = (tour.riders[row.id] ||= { team: row.team, type: row.type, time: 0, sprint: 0, mountain: 0, stages: [] });
@@ -1345,7 +1493,7 @@ export function finishStage(tour, g, rng = Math.random) {
   tour.jerseys = computeJerseys(tour);
   if ((tour.opts.restAfter || []).includes(tour.idx) && tour.idx < tour.opts.stages.length - 1) {
     const leaders = ['time', 'sprint', 'mountain'].map((k) => classification(tour, k)[0]).filter(Boolean);
-    for (const id of leaders) tour.teams[teamOf(id)].rest += 1;
+    for (const id of leaders) tour.teams[teamOf(id)].rest += sc.rest;
     for (const id of Object.keys(carry)) if (!leaders.includes(id)) carry[id] = shed(carry[id]);
     summary.rest = { leaders };
   }
@@ -1359,12 +1507,13 @@ export function finishStage(tour, g, rng = Math.random) {
 
 export function finishTour(tour) {
   const b = [];
-  const award = (ids, pts, why) => ids.slice(0, pts.length).forEach((id, i) => { tour.teams[teamOf(id)].bonus += pts[i]; b.push({ team: teamOf(id), rider: id, tp: pts[i], why }); });
-  award(classification(tour, 'time'), [3, 2, 1], 'General classification');
+  const sc = tourScoring(tour);
+  const award = (ids, pts, why) => ids.slice(0, pts.length).forEach((id, i) => { if (!pts[i]) return; tour.teams[teamOf(id)].bonus += pts[i]; b.push({ team: teamOf(id), rider: id, tp: pts[i], why }); });
+  award(classification(tour, 'time'), sc.gc, 'General classification');
   const teamTimes = Object.keys(tour.teams).map((t) => ({ t, time: ['R', 'S'].reduce((a, x) => a + (tour.riders[`${t}-${x}`]?.time ?? 0), 0), tie: Math.min(tieOrder(tour, `${t}-R`), tieOrder(tour, `${t}-S`)) })).sort((a, c) => a.time - c.time || a.tie - c.tie);
-  if (teamTimes.length) { tour.teams[teamTimes[0].t].bonus += 1; b.push({ team: teamTimes[0].t, tp: 1, why: 'Team classification' }); }
-  award(classification(tour, 'sprint'), [2, 1], 'Sprint classification');
-  award(classification(tour, 'mountain'), [2, 1], 'Mountain classification');
+  teamTimes.slice(0, sc.team.length).forEach((x, i) => { if (!sc.team[i]) return; tour.teams[x.t].bonus += sc.team[i]; b.push({ team: x.t, tp: sc.team[i], why: 'Team classification' }); });
+  award(classification(tour, 'sprint'), sc.sprint, 'Sprint classification');
+  award(classification(tour, 'mountain'), sc.mountain, 'Mountain classification');
   tour.bonus = b;
   tour.done = true;
 }
