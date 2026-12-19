@@ -1,6 +1,6 @@
 import * as E from './engine.js';
 import { ART } from './art.js';
-import { routeMap, bestRotation, elevationStrip, cyclist, PAL } from './route.js';
+import { routeMap, bestRotation, elevationStrip, cyclist, riderBadge, PAL } from './route.js';
 import * as N from './net.js';
 
 const SAVE_KEY = 'fk_game_v1';
@@ -1363,7 +1363,7 @@ function renderEnergy() {
   } else if (!active || active.played != null) {
     body = `<div class="ptitle"><span class="long">Choose a rider to draw for</span><span class="short">Pick a rider</span></div>
       <div class="riderpick">${rs.map((r) => `<button class="ridercard ${r.played != null ? 'done' : ''}" data-rider="${r.id}" ${r.played != null ? 'disabled' : ''}>
-        <svg viewBox="-16 -34 32 36" width="40" aria-hidden="true">${cyclist(0, 0, colorHex(t.color))}</svg>
+        <svg viewBox="-15 -15 30 30" width="36" aria-hidden="true">${riderBadge(0, 0, colorHex(t.color), { letter: r.type })}</svg>
         <b>${RIDER_NAME[r.type]}${r.played != null ? ' ✓' : ''}</b><small>${RIDER_DESC[r.type]}<br>${deckInfo(r)}<br>Draws ${E.drawCount(g, r)}${r.crashed ? '<br><b class="bad">Crashed: -2 this round</b>' : ''}</small></button>`).join('')}</div>
       <p class="hint">Draw for one rider, keep one card, then do the other.</p>${g.tt ? ttNotes(t) : ''}`;
   } else {
@@ -1517,7 +1517,7 @@ async function renderReveal() {
   const pos = JSON.parse(JSON.stringify(before));
   const cards = ev.find((e) => e.type === 'reveal').cards;
   const order = E.ranking({ riders: Object.fromEntries(Object.entries(before).map(([id, p]) => [id, { id, ...p }])) });
-  const body = `<div class="played">${order.map((o) => { const r = g.riders[o.id]; return `<div class="cardcap"><svg viewBox="-16 -34 32 36" width="28" aria-hidden="true">${cyclist(0, 0, colorHex(E.team(g, r.team).color))}</svg>${ecard(cards[r.id], 'disabled', false, true, artFor(r, cards[r.id]))}<small>${r.type}</small></div>`; }).join('')}</div>
+  const body = `<div class="played">${order.map((o) => { const r = g.riders[o.id]; return `<div class="cardcap"><svg viewBox="-15 -15 30 30" width="26" aria-hidden="true">${riderBadge(0, 0, colorHex(E.team(g, r.team).color), { letter: r.type })}</svg>${ecard(cards[r.id], 'disabled', false, true, artFor(r, cards[r.id]))}<small>${r.type}</small></div>`; }).join('')}</div>
     <div class="log fixed" id="log"></div>
     <div class="row"><button class="btn secondary" id="skip">Skip</button><button class="btn" id="next" disabled>${g.phase === 'over' ? 'See the results' : 'Next round'}</button></div>`;
   app.innerHTML = stage(header(g.track.name, `ROUND ${round}`), body);

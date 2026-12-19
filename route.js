@@ -26,6 +26,36 @@ export function cyclist(x, y, color, { size = 22, dir = 1, letter = '', crashed 
   </g>`;
 }
 
+// ---------- Rider badges ----------
+// A wheel in the team colour with R (Rouleur) or S (Sprinter) in it. Teams use a brighter tone than the muted squares,
+// with an ink tyre and a white edge so they read on dark road and light squares alike. On a square of its own colour
+// (red on a climb, blue on a descent, gold on a feed zone) the tone shifts further.
+const BADGE_POP = { '#a3261c': '#ec3a26', '#1f5f99': '#3d93ea', '#3f7d4a': '#52c45e', '#2b2b2b': '#1b1b1b', '#b84a7a': '#f26aa9', '#d8a03a': '#ffd23f' };
+const BADGE_CLASH = { '#a3261c': '#ff2a1a', '#1f5f99': '#8fd0ff', '#d8a03a': '#fff27a' };
+const rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+export function badgeTone(team, under = null) {
+  const pop = BADGE_POP[team] || team;
+  if (under && BADGE_CLASH[team]) { const a = rgb(pop), b = rgb(under); if (Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) < 110) return BADGE_CLASH[team]; }
+  return pop;
+}
+export const BADGE_R = 13.5; // outer radius (white edge included) at scale 1
+const JERSEY_RING = { yellow: '#f2c230', green: '#3f9b4a', polka: '#fff' };
+// (x,y) = centre. r = outer radius in SVG units.
+export function riderBadge(x, y, team, { r = BADGE_R, letter = '', under = null, crashed = false, focus = false, jersey = null } = {}) {
+  const k = r / BADGE_R;
+  let sp = '';
+  for (let i = 0; i < 6; i++) { const a = (i * Math.PI) / 3; sp += `M0 0 L${(Math.cos(a) * 9).toFixed(1)} ${(Math.sin(a) * 9).toFixed(1)} `; }
+  const ring = jersey ? JERSEY_RING[jersey] : PAL.ink;
+  const fill = badgeTone(team, under);
+  return `<g pointer-events="none" transform="translate(${x.toFixed(1)} ${y.toFixed(1)}) scale(${k.toFixed(3)})${crashed ? ' rotate(90)' : ''}">
+    <circle r="11" fill="${fill}" stroke="${focus ? PAL.sun : '#fff'}" stroke-width="5"/>
+    <circle r="11" fill="${fill}" stroke="${ring}" stroke-width="${jersey ? 3.2 : 2.6}"/>
+    ${jersey === 'polka' ? `<circle r="11" fill="none" stroke="#c62828" stroke-width="3.2" stroke-dasharray="2 3.2"/><circle r="12.6" fill="none" stroke="${PAL.ink}" stroke-width=".8"/>` : jersey ? `<circle r="12.6" fill="none" stroke="${PAL.ink}" stroke-width=".8"/>` : ''}
+    <path d="${sp}" stroke="${PAL.ink}" stroke-width=".7" opacity=".35"/>
+    ${letter ? ['stroke="#fff" stroke-width="5"', `stroke="${PAL.ink}" stroke-width="2.6"`, 'fill="#fff"'].map((st, i) => `<text y="5.6" font-size="15.5" font-weight="800" text-anchor="middle" font-family="'Josefin Sans',sans-serif" stroke-linejoin="round" ${i < 2 ? 'fill="none" ' : ''}${st}>${letter}</text>`).join('') : ''}
+  </g>`;
+}
+
 // Elevation profile: +1 per climb square, -1 per descent square.
 export function elevations(squares) {
   const e = [];
@@ -365,25 +395,30 @@ export function routeMap(track, riders = [], opts = {}) {
   for (const d of opts.danger || []) if (geom[d.pos]) s += `<polygon class="danger" points="${sqPoly(d.pos, sqWidth(sq[d.pos]) - 0.04, d.lane)}" fill="rgba(198,40,40,.45)" stroke="#e53935" stroke-width="4"/>`;
   const gh = opts.ghost == null ? null : typeof opts.ghost === 'object' ? opts.ghost : { pos: opts.ghost, lane: null };
   if (gh && geom[gh.pos]) s += `<polygon points="${sqPoly(gh.pos, sqWidth(sq[gh.pos]) - 0.06, gh.lane)}" fill="${PAL.paper}" opacity=".45" stroke="#fff" stroke-width="2.5"/>`;
-  // riders (lane 0 = right-hand side of travel; negative lanes are on the verge)
+  // riders: a badge sized to sit inside its own lane cell, never across lane lines or square edges
+  // (lane 0 = right-hand side of travel; negative lanes are on the verge)
+  // P(u, side) = projected point along the cell (u 0..1) at side -1 / 0 / +1. Distance from the centre to the nearest
+  // edge: both ends of the square and both lane edges (tangent at the middle, so bends don't shrink the badge).
+  const lineDist = (c, a, b) => { const dx = b.x - a.x, dy = b.y - a.y; return Math.abs((c.x - a.x) * dy - (c.y - a.y) * dx) / (Math.hypot(dx, dy) || 1); };
+  const inR = (P) => {
+    const c = P(0.5, 0);
+    return Math.min(lineDist(c, P(0, -1), P(0, 1)), lineDist(c, P(1, -1), P(1, 1)), lineDist(c, P(0.45, -1), P(0.55, -1)), lineDist(c, P(0.45, 1), P(0.55, 1)));
+  };
   const ordered = riders.filter((r) => r.pos >= 0 && geom[r.pos]).sort((a, b) => (a.focus ? 1 : 0) - (b.focus ? 1 : 0));
   for (const rd of ordered) {
     const q = sq[rd.pos], w = sqWidth(q);
-    let c, hv;
+    let P;
     if (q.split) {
-      const cell = raCell(track, rd.pos, rd.lane === 0 ? 0 : 1);
-      const tm = (cell.t0 + cell.t1) / 2;
-      c = T(cellAt(cell, tm), zAt(rd.pos));
-      const a1 = T(cellAt(cell, tm - 0.04)), b1 = T(cellAt(cell, tm + 0.04));
-      hv = b1.x - a1.x;
+      const cell = raCell(track, rd.pos, rd.lane === 0 && q.k >= 2 ? 0 : 1);
+      const z = zAt(rd.pos);
+      P = (u, side) => T(cellAt(cell, cell.t0 + (cell.t1 - cell.t0) * u, (side * RA_W) / 2), z);
     } else {
-      const off = w / 2 - ((rd.lane ?? 0) + 0.5) * (w / q.lanes);
-      c = pt(geom[rd.pos], 0.5, off);
-      const a1 = T(onSq(geom[rd.pos], 0.3)), b1 = T(onSq(geom[rd.pos], 0.7));
-      hv = b1.x - a1.x;
+      const lw = w / q.lanes, off = w / 2 - ((rd.lane ?? 0) + 0.5) * lw, g = geom[rd.pos];
+      P = (u, side) => pt(g, u, off + (side * lw) / 2);
     }
-    const size = q.split ? 26 : Math.min(30, (U / q.lanes) * 1.25 + 6);
-    s += cyclist(c.x, c.y + size * 0.18, rd.color, { size, dir: hv < -0.05 ? -1 : 1, letter: opts.letters === false || small ? '' : rd.letter, crashed: rd.crashed, focus: rd.focus, jersey: rd.jersey });
+    const c = P(0.5, 0), r = inR(P);
+    const under = rd.pos < 5 ? '#55677a' : q.t === 'flat' ? PAL.flat : PAL[q.t];
+    s += riderBadge(c.x, c.y, rd.color, { r: Math.max(4, r - 0.8), letter: rd.letter, under, crashed: rd.crashed, focus: rd.focus, jersey: rd.jersey });
   }
   const pxW = Math.round((VW / U) * scale), pxH = Math.round((VH / U) * scale);
   const geo = (p) => { const c = pt(geom[Math.max(0, Math.min(geom.length - 1, p))], 0.5, 0); return { x: (c.x / U) * scale, y: (c.y / U) * scale }; };
