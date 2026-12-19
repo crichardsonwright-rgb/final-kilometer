@@ -1354,7 +1354,10 @@ export function moveRider(g, r, value, card = null) {
   else if (start.l == null && freeLane(g, r.pos, r.id) >= 0 && r.lane < 0) r.lane = freeLane(g, r.pos, r.id);
   const blocked = plan.i + 1 < plan.want;
   let crash = false;
-  if (blocked && sq[r.pos].hazard) { r.crashed = true; crash = true; }
+  // Wet squares (sharp-corner squares, wet weather): a blocked rider crashes if they stop on one, or if
+  // they were bumped back off one, having tried to land there (house rule; the rulebook only counts the
+  // square they stop on). Squares beyond a road fully blocked by crashed riders don't count.
+  if (blocked && (sq[r.pos].hazard || path.slice(plan.i + 1).some((c) => sq[c.p].hazard))) { r.crashed = true; crash = true; }
   if (hasPower(card, 'H') && !crash) {
     const here = cellOf(g, r);
     const ahead = nextCells(g, here);
