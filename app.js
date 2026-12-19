@@ -660,10 +660,13 @@ function renderHome() {
   const saved = load();
   const live = saved && saved.phase !== 'over';
   const tr = live && saved.tourMode ? loadTour() : null;
+  // A Grand Tour between stages (or with its final results not yet seen) is kept in its own save: offer it too.
+  const between = !live || !saved.tourMode ? tourToResume(saved) : null;
   app.innerHTML = `<div class="home"><div class="hometitle">The Final<br>Kilometer</div><div class="homesub">A CYCLING RACE FOR 1 TO 4</div>
     <div class="homehero">${HERO()}</div>
     ${live ? `<button class="door cont" id="cont"><span><small>CONTINUE</small><b>${tr ? `Grand Tour · stage ${tr.idx + 1} of ${tr.opts.stages.length}` : 'Your race'}</b><small>Round ${saved.round || 1} · ${esc(saved.track.name)}</small></span><i>›</i></button>` : ''}
-    <button class="door ${live ? '' : 'main'}" id="new"><span><b>New race</b><small>A single race or a Grand Tour</small></span><i>›</i></button>
+    ${between ? `<button class="door cont" id="contTour"><span><small>CONTINUE</small><b>${between.label}</b><small>${between.sub}</small></span><i>›</i></button>` : ''}
+    <button class="door ${live || between ? '' : 'main'}" id="new"><span><b>New race</b><small>A single race or a Grand Tour</small></span><i>›</i></button>
     <button class="door" id="two"><span><b>Two phones</b><small>${net.link?.open ? 'Connected to the other phone' : 'Each player picks cards on their own phone'}</small></span><i>›</i></button>
     <button class="door" id="work"><span><b>Course workshop</b><small>Build, generate and share courses</small></span><i>›</i></button>
     <div class="row homelinks"><button class="btn secondary" id="rules">How to play</button><button class="btn secondary" id="settings">Settings</button></div></div>`;
@@ -674,6 +677,24 @@ function renderHome() {
   document.getElementById('settings').onclick = () => go('settings');
   const c = document.getElementById('cont');
   if (c) c.onclick = () => { g = saved; tour = saved.tourMode ? loadTour() : null; go('game'); };
+  const ct = document.getElementById('contTour');
+  if (ct) ct.onclick = () => between.open();
+}
+function tourToResume(saved) {
+  const t = loadTour();
+  const n = t?.opts?.stages?.length;
+  if (!t || !n || !Number.isInteger(t.idx) || !t.teams || !t.riders) return null;
+  const done = t.done || t.idx >= n;
+  // The finished stage's race is still saved: reopen its results, where "Start stage N" carries on.
+  if (saved && saved.tourMode && saved.phase === 'over' && saved.result) {
+    const stageNo = saved.recorded ? t.idx : t.idx + 1;
+    return { label: `Grand Tour · stage ${Math.min(stageNo, n)} of ${n} results`, sub: done ? 'Tour finished: see the final results' : `Next: stage ${Math.min(stageNo + 1, n)}`,
+      open: () => { g = saved; tour = t; go('game'); } };
+  }
+  if (done) return { label: 'Grand Tour · final results', sub: `${n} stages`, open: () => { g = null; tour = t; go('tourFinal'); } };
+  const def = t.opts.stages[t.idx];
+  return { label: `Grand Tour · stage ${t.idx + 1} of ${n}`, sub: `${t.idx ? `${t.idx} stage${t.idx > 1 ? 's' : ''} done · ` : ''}${esc(def?.name || '')}`,
+    open: () => { tour = t; g = E.startStage(tour); save(); saveTour(); go('game'); } };
 }
 
 // A top bar with a back arrow, for the menu screens.
@@ -1180,6 +1201,14 @@ function bindRealSummary(st) {
 }
 
 function startRace(st) {
+  const prev = loadTour(), prevN = prev?.opts?.stages?.length || 0;
+  const going = prev && !prev.done && prev.idx < prevN;
+  if (st.mode === 'real' || st.mode === 'tour') {
+    if (going && !confirm(`You have a Grand Tour going (stage ${prev.idx + 1} of ${prevN}). Starting a new one replaces it. Carry on?`)) return;
+  } else {
+    const cur = load();
+    if (going && cur && cur.tourMode && cur.phase !== 'over' && !confirm('This race replaces the Grand Tour stage you are halfway through. The tour stays saved, but that stage will start again. Carry on?')) return;
+  }
   if (st.mode === 'real') {
     if (tourPickProblems(st, gtStages(st)).length) { renderSetup(); return; }
     tour = buildRealTour(st);
@@ -1197,8 +1226,8 @@ function startRace(st) {
     netAssign();
     saveTour();
   } else {
+    // Keep any Grand Tour save: the home screen offers it again after this race.
     tour = null;
-    clearTour();
     const course = chosenCourse(st) || packCourses()[0] || myCourses()[0];
     g = E.newGame(course ? { ...st, course } : st);
     netAssign();
