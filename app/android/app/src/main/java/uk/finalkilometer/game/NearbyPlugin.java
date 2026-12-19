@@ -35,17 +35,19 @@ import java.util.List;
     permissions = {
         @Permission(alias = "nearbyNew", strings = {
             Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_ADVERTISE,
-            Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.NEARBY_WIFI_DEVICES }),
+            Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.NEARBY_WIFI_DEVICES,
+            Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION }),
         @Permission(alias = "nearby12", strings = {
             Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_ADVERTISE,
-            Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.ACCESS_FINE_LOCATION }),
+            Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.ACCESS_FINE_LOCATION,
+            Manifest.permission.ACCESS_COARSE_LOCATION }),
         @Permission(alias = "nearbyOld", strings = {
             Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION })
     }
 )
 public class NearbyPlugin extends Plugin {
     private static final String SERVICE_ID = "uk.finalkilometer.game.race";
-    private static final Strategy STRATEGY = Strategy.P2P_POINT_TO_POINT;
+    private static final Strategy STRATEGY = Strategy.P2P_CLUSTER;
     private ConnectionsClient client;
     private String peer = null;
 
@@ -126,7 +128,7 @@ public class NearbyPlugin extends Plugin {
         c().stopDiscovery();
         c().startAdvertising(name, SERVICE_ID, lifecycle, new AdvertisingOptions.Builder().setStrategy(STRATEGY).build())
             .addOnSuccessListener(v -> call.resolve())
-            .addOnFailureListener(e -> call.reject("Couldn't start hosting: " + e.getMessage()));
+            .addOnFailureListener(e -> call.reject("Couldn't start hosting (" + e.getMessage() + "). Check Bluetooth, Wi-Fi and Location are switched on, then try again."));
     }
 
     @PluginMethod
@@ -147,7 +149,7 @@ public class NearbyPlugin extends Plugin {
             }
         }, new DiscoveryOptions.Builder().setStrategy(STRATEGY).build())
             .addOnSuccessListener(v -> call.resolve())
-            .addOnFailureListener(e -> call.reject("Couldn't start looking for the host: " + e.getMessage()));
+            .addOnFailureListener(e -> call.reject("Couldn't start looking for the host (" + e.getMessage() + "). Check Bluetooth, Wi-Fi and Location are switched on, then try again."));
     }
 
     @PluginMethod
