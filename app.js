@@ -215,12 +215,51 @@ function placeTokens(positions, focus) {
 }
 
 // Game screens: header + strip + map filling the screen + a card drawer at the bottom.
-function stage(head, drawer, { open = true } = {}) {
-  return `<div class="stage">${head}${boardHtml()}<div class="drawer ${open ? '' : 'min'}" id="drawer"><button class="grab" id="grab" aria-label="Show or hide the drawer"><i></i></button><div class="dcontent">${drawer}</div></div></div>`;
+// pack: a human team id, to show the (i) pack check button in the drawer corner.
+function stage(head, drawer, { open = true, pack = null } = {}) {
+  return `<div class="stage">${head}${boardHtml()}<div class="drawer ${open ? '' : 'min'}" id="drawer"><button class="grab" id="grab" aria-label="Show or hide the drawer"><i></i></button>${pack ? `<button class="infobtn" id="packBtn" data-team="${esc(pack)}" aria-label="Pack check: cards left for each rider">i</button>` : ''}<div class="dcontent">${drawer}</div></div></div>`;
 }
 function bindStage(redraw) {
   const gr = document.getElementById('grab');
   if (gr) gr.onclick = () => { document.getElementById('drawer').classList.toggle('min'); redraw(); };
+  const pb = document.getElementById('packBtn');
+  if (pb) pb.onclick = () => showPack(pb.dataset.team, ui.activeRider ? g.riders[ui.activeRider]?.type : 'R');
+}
+
+// Pack check: for each of the team's riders, every card the pack started the stage with
+// (after specialist swaps) and how many are still to come. Shown as mini cards with dots.
+function showPack(teamId, type = 'R') {
+  const t = E.team(g, teamId);
+  if (!t) return;
+  const rs = t.riders.map((id) => g.riders[id]).filter((r) => r && r.deck);
+  let cur = rs.find((r) => r.type === type) || rs[0];
+  if (!cur) return;
+  const m = document.createElement('div');
+  m.className = 'modal';
+  const body = () => {
+    const p = E.packCount(cur);
+    const a = E.ARCHETYPES[cur.type].find((x) => x.id === cur.arch);
+    const total = p.rows.reduce((s, x) => s + x.start, 0);
+    const left = p.rows.reduce((s, x) => s + x.left, 0);
+    const pips = (x) => Array.from({ length: x.start }, (_, i) => `<i class="${i < x.left ? 'on' : ''}"></i>`).join('');
+    return `<div class="sheet packsheet"><button class="packx" data-a="close" aria-label="Close">✕</button>
+      <h2 class="ptitle">${RIDER_NAME[cur.type]}'s pack</h2>
+      <p class="hint">${a && a.id !== 'std' ? `${esc(a.name)} · ` : ''}${left} of ${total} energy cards left</p>
+      ${rs.length > 1 ? `<div class="chips">${rs.map((r) => `<button class="chip ${r === cur ? 'sel' : ''}" data-pr="${r.id}">${RIDER_NAME[r.type]}</button>`).join('')}</div>` : ''}
+      <div class="packgrid">${p.rows.map((x) => `<div class="pk ${x.left ? '' : 'out'}">${ecard(x.card, 'disabled tabindex="-1"', false, true)}<div class="pips">${pips(x)}</div><em>${x.left} of ${x.start}</em></div>`).join('')}
+        <div class="pk">${ecard('F', 'disabled tabindex="-1"', false, true)}<div class="pips tiredn">${p.tired}</div><em>tired${p.startTired ? `<br>(${p.startTired} at start)` : ''}</em></div></div>
+      <p class="hint">● still in the deck, recycled pile or hand &nbsp;○ played</p></div>`;
+  };
+  const paint = () => { m.innerHTML = body(); };
+  m.addEventListener('click', (e) => {
+    const pr = e.target.closest('[data-pr]');
+    if (pr) { cur = g.riders[pr.dataset.pr]; paint(); return; }
+    if (e.target === m || e.target.closest('[data-a="close"]')) m.remove();
+  });
+  paint();
+  document.querySelectorAll('.modal.pack').forEach((x) => x.remove());
+  m.classList.add('pack');
+  document.body.appendChild(m);
 }
 
 function header(title, sub = '') {
@@ -1005,7 +1044,7 @@ function renderEnergy() {
       <button class="btn" id="keep" ${sel == null ? 'disabled' : ''}>Keep this card</button>`;
     boardOpts = { focus: active.id, ghost, focusPos: ghost?.pos ?? active.pos };
   }
-  app.innerHTML = stage(header(t.name, `ROUND ${g.round}`), body);
+  app.innerHTML = stage(header(t.name, `ROUND ${g.round}`), body, { pack: t.id });
   bindMenu();
   const draw = () => drawBoard(boardOpts);
   bindStage(draw);
