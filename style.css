@@ -348,3 +348,69 @@ input[type=search] { width: 100%; font: inherit; font-size: 16px; padding: 10px 
 .scrow.head .tm { display: block; }
 .pk .ecard.sm small { display: block; font-size: 8px; bottom: 1px; letter-spacing: 0; color: var(--down); }
 .pk .ecard.f.sm small { display: none; }
+
+/* ===== Landscape race screens (phone on its side): full-width map, slim card tray ===== */
+.ptitle .short { display: none; }
+@media (orientation: landscape) and (max-height: 540px) {
+  html.ingame #app { max-width: none; padding: 0; }
+  html.ingame header.bar { padding: 4px 10px 3px; margin: 0; }
+  html.ingame header.bar h1 { font-size: 18px; flex: none; }
+  html.ingame header.bar .sub { margin-left: auto; }
+  html.ingame .menubtn { height: 30px; }
+  html.ingame .stage { margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: 40px minmax(0, 1fr) auto; }
+  html.ingame .stage > header.bar { grid-row: 1; grid-column: 1; }
+  /* the whole-stage strip sits in the top bar */
+  html.ingame .stage > .strip { grid-row: 1; grid-column: 1; justify-self: start; align-self: center; width: min(250px, 30vw); height: 32px; margin-left: 172px; position: relative; z-index: 11; background: var(--paper); border-width: 2px; border-radius: 4px; }
+  html.ingame .stage > .strip svg { display: block; width: 100%; height: 100%; }
+  html.ingame .stage > .boardhead { position: absolute; right: 10px; top: 48px; z-index: 3; margin: 0; }
+  html.ingame .stage > .boardwrap { grid-row: 2; margin: 4px 8px 0; min-height: 0; }
+  html.ingame .stage > .drawer { grid-row: 3; margin: 0; border-radius: 14px 14px 0 0; max-height: 46dvh; padding: 0 12px 6px; }
+  html.ingame .drawer .grab { padding: 6px 0; }
+  html.ingame .drawer .btn { padding: 9px 10px; margin: 6px 4px; font-size: 14px; }
+  html.ingame .drawer .dcontent { display: grid; grid-template-columns: 150px minmax(0, 1fr) 190px; align-items: center; column-gap: 12px; }
+  /* less text: the faint square on the map shows the move, the (i) shows the pack */
+  html.ingame .drawer .preview, html.ingame .drawer .dcontent > p.hint, html.ingame .drawer .drow .hint, html.ingame .ridercard small, html.ingame .ptitle .long, html.ingame .drawer .cardcap small { display: none; }
+  html.ingame .ptitle .short { display: inline; }
+  html.ingame .drawer .dcontent > .drow, html.ingame .drawer .dcontent > .ptitle { grid-column: 1; grid-row: 1 / span 3; margin: 0; }
+  html.ingame .drawer .ptitle { font-size: 21px; }
+  html.ingame .drawer .dcontent > .hand, html.ingame .drawer .dcontent > .riderpick { grid-column: 2; grid-row: 1 / span 3; margin: 4px 0; flex-wrap: nowrap; justify-content: center; }
+  html.ingame .drawer .hand .ecard.sel { transform: translateY(-4px); }
+  html.ingame .drawer .dcontent > #keep, html.ingame .drawer .dcontent > #done { grid-column: 3; grid-row: 1 / span 3; width: auto; font-size: 13px; }
+  html.ingame .ridercard { flex: 0 0 170px; display: flex; align-items: center; gap: 10px; padding: 10px 14px; }
+  html.ingame .ridercard b { font-size: 20px; }
+  /* reveal: played cards and log on the left, buttons on the right */
+  html.ingame .drawer .dcontent > .played { grid-column: 1 / span 2; grid-row: 1; margin: 2px 0; justify-content: flex-start; flex-wrap: nowrap; }
+  html.ingame .drawer .played .ecard.sm { width: 34px; height: 48px; }
+  html.ingame .drawer .played svg { width: 22px; }
+  html.ingame .drawer .dcontent > .log { grid-column: 1 / span 2; grid-row: 2; height: 58px; max-height: 58px; font-size: 12px; }
+  html.ingame .drawer .dcontent > .row { grid-column: 3; grid-row: 1 / span 2; flex-direction: column; gap: 0; align-self: center; }
+  html.ingame .drawer .dcontent > .row > * { flex: none; width: 100%; }
+  /* anything else in the tray (refresh, time trial notes) just spans the middle */
+  html.ingame .drawer .dcontent > :not(.drow):not(.ptitle):not(.hand):not(.riderpick):not(#keep):not(#done):not(.played):not(.log):not(.row) { grid-column: 1 / -1; }
+  /* results: podium and order on the left, finish map on the right */
+  html.ingame #app:has(> .podium) { display: grid; height: 100dvh; overflow: hidden; grid-template-columns: 330px minmax(0, 1fr); grid-template-rows: auto auto auto auto minmax(0, 1fr) auto auto; }
+  html.ingame #app:has(> .podium) > header.bar { grid-row: 1; grid-column: 1 / -1; }
+  html.ingame #app:has(> .podium) > :is(.wintitle, .winsub, .podium, .results, #again, #home) { grid-column: 1; }
+  html.ingame #app:has(> .podium) > .wintitle { grid-row: 2; font-size: 28px; margin: 6px 0 0; }
+  html.ingame #app:has(> .podium) > .winsub { grid-row: 3; }
+  html.ingame #app:has(> .podium) > .podium { grid-row: 4; margin: 6px 0 0; }
+  html.ingame #app:has(> .podium) > .results { grid-row: 5; overflow: auto; margin: 4px 0; padding-left: 30px; }
+  html.ingame #app:has(> .podium) > #again { grid-row: 6; }
+  html.ingame #app:has(> .podium) > #home { grid-row: 7; }
+  html.ingame #app:has(> .podium) .btn { padding: 8px; margin: 5px 12px; font-size: 13px; width: auto; }
+  html.ingame #app:has(> .podium) .pod .step { width: 62px; font-size: 19px; }
+  html.ingame #app:has(> .podium) .pod.p1 .step { height: 48px; }
+  html.ingame #app:has(> .podium) .pod.p2 .step { height: 34px; }
+  html.ingame #app:has(> .podium) .pod.p3 .step { height: 24px; }
+  html.ingame #app:has(> .podium) .pod svg { width: 28px; }
+  html.ingame #app:has(> .podium) .results li { padding: 2px; font-size: 13px; }
+  html.ingame #app:has(> .podium) > .strip { grid-column: 2; grid-row: 2; margin: 4px 8px 0; }
+  html.ingame #app:has(> .podium) > .boardwrap { grid-column: 2; grid-row: 3 / -1; height: auto !important; margin: 4px 8px 8px; }
+  html.ingame #app:has(> .podium) > .boardhead { position: absolute; right: 16px; top: 110px; z-index: 3; margin: 0; }
+  /* other race pages (tour stage results, handover) stay a readable column */
+  html.ingame #app:not(:has(> .stage)):not(:has(> .podium)) { max-width: 760px; padding: 0 12px 24px; }
+  /* menus and sheets open as a card in the middle */
+  html.ingame .modal { align-items: center; }
+  html.ingame .modal .sheet { width: min(460px, 92vw); max-height: 92dvh; border-radius: 12px; border: 3px double var(--ink); }
+  html.ingame .modal .sheet .btn { padding: 9px; margin: 8px 4px; font-size: 14px; }
+}
