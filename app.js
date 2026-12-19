@@ -1,6 +1,6 @@
 import * as E from './engine.js';
 import { ART } from './art.js';
-import { routeMap, bestRotation, elevationStrip, cyclist, riderBadge, PAL } from './route.js';
+import { routeMap, bestRotation, elevationStrip, cyclist, riderBadge, windIcon, PAL } from './route.js';
 import * as N from './net.js';
 
 const SAVE_KEY = 'fk_game_v1';
@@ -108,7 +108,8 @@ function boardHtml(opts = {}) {
   <div class="boardwrap" ${opts.maxH ? `style="height:${opts.maxH}"` : ''}><div class="board" id="board"></div></div>`;
 }
 
-const WX_ICON = { tail: '⏩', head: '⏪', cross: '↔', wet: '💧' };
+const WIND_SVG = `<svg class="wind" viewBox="-11 -11 22 22" width="20" height="20" aria-label="crosswind">${windIcon(0, 0, 10)}</svg>`;
+const WX_ICON = { tail: '⏩', head: '⏪', cross: WIND_SVG, wet: '💧' };
 function legendHtml(track) {
   const has = (f) => track.squares.some(f);
   const items = [[PAL.flat, 'Flat road', true],
@@ -1000,7 +1001,7 @@ function stepOptions(st) {
   const cur = !isTour(st) && chosenCourse(st);
   return `${cur ? `<div class="chosen">Racing <b>${esc(cur.name)}</b> · ${st.players.map((p) => esc(p.name)).join(', ')}${st.peloton ? ' + Peloton' : ''}${st.powerhouse ? ' + Powerhouse' : ''}</div>` : ''}
   <div class="panel"><h2>Weather</h2>
-    <label class="toggle"><input type="checkbox" id="wx" ${st.weather ? 'checked' : ''}><span>Weather sections<small>Off by default. Adds random weather, explained in the map key:<br>⏩ Tailwind: draw 5 cards · ⏪ Headwind: draw 3 cards<br>↔ Crosswind: no slipstream · 💧 Wet road: crash if blocked</small></span></label></div>
+    <label class="toggle"><input type="checkbox" id="wx" ${st.weather ? 'checked' : ''}><span>Weather sections<small>Off by default. Adds random weather, explained in the map key:<br>⏩ Tailwind: draw 5 cards · ⏪ Headwind: draw 3 cards<br>${WIND_SVG} Crosswind: no slipstream · 💧 Wet road: crash if blocked</small></span></label></div>
   ${st.mode === 'real' ? '' : `<div class="panel"><h2>Handicap</h2>
     <label class="field">Starting fatigue cards per team: <b id="sfv">${clampInt(st.startFatigue, 0, 6, 0)}</b>
       <input type="range" min="0" max="6" value="${clampInt(st.startFatigue, 0, 6, 0)}" id="sf" style="width:100%"></label></div>`}
@@ -1762,7 +1763,7 @@ function renderRules() {
   <p>The <b>Peloton</b> moves both riders the same amount from one shared deck, and sometimes attacks (front rider 2, back rider 9). The <b>Powerhouse</b> team flips a card for each rider. Neither team takes fatigue. With two players, add the Peloton to make the race busier.</p>
   <h3>Weather (optional)</h3>
   <p>Switch it on in the race options. Each weather section shows its symbol on every square:</p>
-  <ul><li>⏩ <b>Tailwind:</b> a rider starting here draws 5 cards instead of 4.</li><li>⏪ <b>Headwind:</b> a rider starting here draws only 3 cards.</li><li>↔ <b>Crosswind:</b> no slipstream to or from riders here.</li><li>💧 <b>Wet road:</b> a rider who is blocked and stops here (or, with the house rule on, is bumped back off it) crashes.</li></ul>
+  <ul><li>⏩ <b>Tailwind:</b> a rider starting here draws 5 cards instead of 4.</li><li>⏪ <b>Headwind:</b> a rider starting here draws only 3 cards.</li><li>${WIND_SVG} <b>Crosswind:</b> no slipstream to or from riders here.</li><li>💧 <b>Wet road:</b> a rider who is blocked and stops here (or, with the house rule on, is bumped back off it) crashes.</li></ul>
   <h3>Extended stages</h3>
   <p>Extended stages are 24 squares longer and have a feed zone with a <b>+24 refresh point</b> at its end. At the end of the round when the first rider reaches it, every player takes back played cards worth up to 24 energy for each rider (25 for the rider who got there first) and shuffles their deck. Fatigue cards can't be taken back.</p>
   <h3>Specialist riders</h3>
