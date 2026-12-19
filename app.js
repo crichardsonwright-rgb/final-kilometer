@@ -112,12 +112,12 @@ const WX_ICON = { tail: '⏩', head: '⏪', cross: '↔', wet: '💧' };
 function legendHtml(track) {
   const has = (f) => track.squares.some(f);
   const items = [[PAL.flat, 'Flat road', true],
-    [PAL.up, 'Climb: moves capped at 5', has((q) => q.t === 'up')],
+    [PAL.up, 'Climb: moves capped at 5 (riding up to it, you can still reach the foot)', has((q) => q.t === 'up')],
     [PAL.down, 'Descent: every card counts as at least 5', has((q) => q.t === 'down')],
     [PAL.cobble, 'Cobbles: 1 lane, no slipstream', has((q) => q.t === 'cobble')],
     [PAL.supply, 'Feed zone: 3 lanes, every card at least 4', has((q) => q.t === 'supply')]]
     .filter((x) => x[2]).map(([c, l]) => `<div><i style="background:${c}"></i>${l}</div>`);
-  if (has((q) => q.hazard && q.w !== 'wet')) items.push(`<div><i style="background:${PAL.flat};box-shadow:inset 0 0 0 2px ${PAL.sun}"></i>Sharp bend: crash if you are blocked and stop here</div>`);
+  if (has((q) => q.hazard && q.w !== 'wet')) items.push(`<div><i style="background:${PAL.flat};box-shadow:inset 0 0 0 2px ${PAL.sun}"></i>Sharp bend (wet): crash if you are blocked and stop here or get bumped back off it</div>`);
   if (has((q) => q.fork)) items.push(`<div><i style="background:${PAL.tree2};border-radius:50%"></i>Roundabout: take the inner lane (3 squares) if you can stop there; the outer lane is 5 squares. No lane changes and no slipstream between the lanes.</div>`);
   if (track.refresh >= 0) items.push('<div><b class="rfk">+24</b>Refresh point: everyone takes back up to 24 energy</div>');
   items.push('<div><span class="wxi">🏁</span>Finish line · numbers count the squares to go</div>');
@@ -1712,11 +1712,11 @@ function renderRules() {
   <h3>2. Move</h3>
   <p>Everyone reveals. The rider in front moves first (right-hand lane first on the same square), then the next, and so on. A rider moves exactly the value of the card. Riders can pass through others but can't stop on a full square. If the square is full, they stop on the first free square behind it.</p>
   <p>On the race screen you can watch this happen: each rider rides square by square, touching down on every square (beside anyone already there). If the square they were aiming for is full, it glows red and the rider drops back to the first free square. Tap Skip to jump to the end of the round.</p>
-  <ul><li><b>Climbs</b> (red): if a move starts on or passes through a climb, it's capped at 5.</li>
+  <ul><li><b>Climbs</b> (red): if a move starts on or passes through a climb, it's capped at 5. Riding up to a climb, you can still go as far as the last square before it (a 9 with the climb 8 squares away takes you 8).</li>
   <li><b>Descents</b> (blue): starting on a descent, every card counts as at least 5.</li>
   <li><b>Feed zone</b> (mustard, 3 lanes, extended stages only): starting here, every card counts as at least 4.</li>
   <li><b>Cobbles</b> (brown): a single lane, and no slipstream.</li>
-  <li><b>Crash risk</b> (gold outline on sharp bends, or wet road weather): if you are blocked and stop here, you crash. You lose 2 from your next move and nobody slipstreams to or from you.</li></ul>
+  <li><b>Crash risk</b> (gold outline on sharp bends, or wet road weather): if you are blocked and stop here, or are bumped back off one of these squares, you crash. You lose 2 from your next move and nobody slipstreams to or from you.</li></ul>
   <h3>3. Slipstream</h3>
   <p>Starting from the back, any group of riders with exactly one empty square in front of them and another rider just beyond moves up one square. Groups can chain together. No slipstream on climbs or cobbles.</p>
   <h3>4. Fatigue</h3>
@@ -1727,7 +1727,7 @@ function renderRules() {
   <p>The <b>Peloton</b> moves both riders the same amount from one shared deck, and sometimes attacks (front rider 2, back rider 9). The <b>Powerhouse</b> team flips a card for each rider. Neither team takes fatigue. With two players, add the Peloton to make the race busier.</p>
   <h3>Weather (optional)</h3>
   <p>Switch it on in the race options. Each weather section shows its symbol on every square:</p>
-  <ul><li>⏩ <b>Tailwind:</b> a rider starting here draws 5 cards instead of 4.</li><li>⏪ <b>Headwind:</b> a rider starting here draws only 3 cards.</li><li>↔ <b>Crosswind:</b> no slipstream to or from riders here.</li><li>💧 <b>Wet road:</b> a rider who is blocked and stops here crashes.</li></ul>
+  <ul><li>⏩ <b>Tailwind:</b> a rider starting here draws 5 cards instead of 4.</li><li>⏪ <b>Headwind:</b> a rider starting here draws only 3 cards.</li><li>↔ <b>Crosswind:</b> no slipstream to or from riders here.</li><li>💧 <b>Wet road:</b> a rider who is blocked and stops here, or is bumped back off it, crashes.</li></ul>
   <h3>Extended stages</h3>
   <p>Extended stages are 24 squares longer and have a feed zone with a <b>+24 refresh point</b> at its end. At the end of the round when the first rider reaches it, every player takes back played cards worth up to 24 energy for each rider (25 for the rider who got there first) and shuffles their deck. Fatigue cards can't be taken back.</p>
   <h3>Specialist riders</h3>
