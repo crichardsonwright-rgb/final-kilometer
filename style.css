@@ -311,7 +311,7 @@ input[type=search] { width: 100%; font: inherit; font-size: 16px; padding: 10px 
 .incl i { width: 22px; height: 22px; border: 2px solid var(--ink); border-radius: 4px; background: #fbf5e7; flex: none; font-style: normal; line-height: 18px; text-align: center; }
 .scard.on .incl { background: var(--ink); color: var(--paper); }
 .scard.on .incl i { background: var(--sun); border-color: var(--sun); color: var(--ink); }
-.scard.on .incl i::before { content: "✓"; font-weight: 700; }
+.scard.on .incl i { font-weight: 700; } /* shows the stage's place in the riding order */
 .carnav { position: absolute; top: 40%; z-index: 2; width: 34px; height: 34px; border-radius: 50%; border: 2px solid var(--ink); background: var(--paper); font: 700 22px/1 var(--title); padding: 0 0 3px; opacity: .9; }
 .carnav[data-dir="-1"] { left: 4px; } .carnav[data-dir="1"] { right: 4px; }
 .dots { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; margin: 2px 0 6px; }
@@ -328,6 +328,8 @@ input[type=search] { width: 100%; font: inherit; font-size: 16px; padding: 10px 
 .stagepick small { font-size: 11px; color: var(--muted); }
 .stagepick.sel { background: var(--ink); border-color: var(--ink); color: var(--paper); }
 .stagepick.sel small { color: #d9ccb0; }
+.stagepick { position: relative; }
+.stagepick .ord { position: absolute; top: -6px; right: -6px; min-width: 20px; height: 20px; border-radius: 10px; background: var(--sun); color: var(--ink); border: 2px solid var(--ink); font: 700 11px/16px var(--body, inherit); font-style: normal; padding: 0 3px; box-sizing: border-box; }
 /* Continue a real-life tour */
 .srow { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 8px 0; font-weight: 700; font-size: 15px; }
 .srow > span small { display: block; font-weight: 400; color: var(--muted); font-size: 13px; }
