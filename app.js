@@ -215,7 +215,7 @@ function placeTokens(positions, focus) {
 }
 
 // Game screens: header + strip + map filling the screen + a card drawer at the bottom.
-// pack: true to show the (i) pack check button in the drawer corner.
+// pack: a human team id, to show the (i) pack check button in the drawer corner.
 function stage(head, drawer, { open = true, pack = null } = {}) {
   return `<div class="stage">${head}${boardHtml()}<div class="drawer ${open ? '' : 'min'}" id="drawer"><button class="grab" id="grab" aria-label="Show or hide the drawer"><i></i></button>${pack ? `<button class="infobtn" id="packBtn" aria-label="Pack check: cards left for each rider">i</button>` : ''}<div class="dcontent">${drawer}</div></div></div>`;
 }
@@ -1044,7 +1044,7 @@ function renderEnergy() {
       <button class="btn" id="keep" ${sel == null ? 'disabled' : ''}>Keep this card</button>`;
     boardOpts = { focus: active.id, ghost, focusPos: ghost?.pos ?? active.pos };
   }
-  app.innerHTML = stage(header(t.name, `ROUND ${g.round}`), body, { pack: true });
+  app.innerHTML = stage(header(t.name, `ROUND ${g.round}`), body, { pack: t.id });
   bindMenu();
   const draw = () => drawBoard(boardOpts);
   bindStage(draw, t.id);
