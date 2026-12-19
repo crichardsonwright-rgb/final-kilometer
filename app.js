@@ -1549,7 +1549,7 @@ async function renderReveal() {
       if (ui.anim !== token) return;
       pos[r.id] = { pos: e.to, lane: e.lane, crashed: e.crash };
       if (!skip) placeTokens(pos, r.id);
-      let txt = `${tokenHtml(r)}${esc(riderLabel(r))} plays ${E.describeCard(cards[r.id])}, moves ${e.to - e.from}`;
+      let txt = `${tokenHtml(r)}${esc(riderLabel(r))} plays ${E.describeCard(cards[r.id])}, moves ${e.dist ?? e.to - e.from}`;
       if (e.notes.length) txt += ` <small>(${esc(e.notes.join(', '))})</small>`;
       if (e.blocked) txt += ' <small>, blocked</small>';
       if (e.crash) txt += ' <b class="bad">CRASH!</b>';

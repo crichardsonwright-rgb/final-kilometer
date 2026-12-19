@@ -1316,7 +1316,24 @@ function planMove(g, r, value, card, branch) {
   return { v, notes, path, i, want, full };
 }
 
+// Squares ridden from one cell to another (on a roundabout's inner lane the square numbers jump by 2,
+// because they count the distance to the exit).
+export function stepsBetween(g, a, b) {
+  let front = [a];
+  for (let k = 0; k <= 40 && front.length; k++) {
+    if (front.some((c) => c.p === b.p && (b.l == null || c.l == null || c.l === b.l))) return k;
+    front = front.flatMap((c) => nextCells(g, c));
+  }
+  return Math.max(0, b.p - a.p);
+}
+
 export function moveRider(g, r, value, card = null) {
+  const res = moveRiderRaw(g, r, value, card);
+  res.dist = res.to === res.from ? 0 : stepsBetween(g, { p: res.from, l: isSplit(g, res.from) ? res.fromLane : null }, cellOf(g, r));
+  return res;
+}
+
+function moveRiderRaw(g, r, value, card = null) {
   const sq = g.track.squares;
   const from = r.pos;
   const fromLane = r.lane;
@@ -1388,11 +1405,15 @@ const noSlip = (g, c) => {
 };
 
 // Groups with exactly one empty square in front move up, rearmost first.
-// On roundabouts the split lanes are separate: they never give slipstream to each other,
-// and riders on the fork square can slipstream into either lane (inner lane first).
+// On roundabouts (Grand Tour rules p.10-11) the split lanes are separate: they never give slipstream to each
+// other. Riders on the fork square (the last 2-lane square) get slipstream from both lanes: the frontmost
+// rider there goes first, the inner lane first, and the others follow into whichever lane still has room.
+// When fork riders belong to a pack on each lane, the inner lane's pack is resolved first. Packs level with
+// each other on the two split lanes are checked together, so both can slip into the 2-lane exit square.
 // noGive: riders whose square gives no slipstream this round (breakaway).
 export function slipstream(g, noGive = []) {
   const ng = new Set(noGive);
+  const sq = g.track.squares;
   const gives = (c) => !cellRiders(g, c).some((r) => ng.has(r.id));
   const occ = (c) => cellRiders(g, c).length > 0;
   const same = (a, b) => a.p === b.p && a.l === b.l;
@@ -1400,33 +1421,49 @@ export function slipstream(g, noGive = []) {
   const moves = [];
   const live = Object.values(g.riders).filter((r) => !r.done);
   if (!live.length) return moves;
+  const openOf = (c) => (!occ(c) || noSlip(g, c) ? [] : nextCells(g, c).filter((n) => !occ(n) && !noSlip(g, n) && nextCells(g, n).some((x) => occ(x) && !noSlip(g, x) && gives(x))));
+  // The group behind a cell, as far back as riders are touching.
+  const groupOf = (c) => {
+    const group = [c];
+    const seen = new Set([key(c)]);
+    for (let i = 0; i < group.length; i++) {
+      if (!gives(group[i])) continue;
+      for (const pv of prevCells(g, group[i])) if (!seen.has(key(pv)) && occ(pv) && !noSlip(g, pv)) { seen.add(key(pv)); group.push(pv); }
+    }
+    return { group, seen };
+  };
+  const run = (c, open) => {
+    if (!open.length) return;
+    let { group, seen } = groupOf(c);
+    // An outer-lane pack that reaches back to the fork: let the inner lane's pack go first.
+    const fork = group.find((x) => x.l == null && sq[x.p].fork);
+    if (c.l === 1 && fork) {
+      let f = { p: fork.p + 3, l: 0 };
+      if (occ(f) && !noSlip(g, f)) {
+        for (let n = nextCells(g, f)[0]; n && occ(n) && !noSlip(g, n) && n.l === 0; n = nextCells(g, n)[0]) f = n;
+        run(f, openOf(f));
+        ({ group, seen } = groupOf(c));
+      }
+    }
+    group.sort((a, b) => b.p - a.p || (a.l ?? 0) - (b.l ?? 0));
+    for (const x of group) {
+      const targets = same(x, c) ? open : nextCells(g, x).filter((n) => seen.has(key(n)));
+      for (const r of cellRiders(g, x).sort((a, b) => a.lane - b.lane)) {
+        const t = targets.find((n) => cellFree(g, n, r.id) >= 0);
+        if (!t) { if (x.l == null) r.lane = freeLane(g, x.p, r.id); continue; }
+        moves.push({ rider: r.id, from: x.p, to: t.p });
+        r.lane = cellFree(g, t, r.id);
+        r.pos = t.p;
+      }
+    }
+  };
   const min = Math.min(...live.map((r) => r.pos));
   const max = Math.max(...live.map((r) => r.pos));
   for (let p = min; p <= max; p++) {
     const cells = isSplit(g, p) ? [{ p, l: 0 }, { p, l: 1 }] : [{ p, l: null }];
-    for (const c of cells) {
-      if (!occ(c) || noSlip(g, c)) continue;
-      const open = nextCells(g, c).filter((n) => !occ(n) && !noSlip(g, n) && nextCells(g, n).some((x) => occ(x) && !noSlip(g, x) && gives(x)));
-      if (!open.length) continue;
-      // The group behind this cell, as far back as riders are touching.
-      const group = [c];
-      const seen = new Set([key(c)]);
-      for (let i = 0; i < group.length; i++) {
-        if (!gives(group[i])) continue;
-        for (const pv of prevCells(g, group[i])) if (!seen.has(key(pv)) && occ(pv) && !noSlip(g, pv)) { seen.add(key(pv)); group.push(pv); }
-      }
-      group.sort((a, b) => b.p - a.p || (a.l ?? 0) - (b.l ?? 0));
-      for (const x of group) {
-        const targets = same(x, c) ? open : nextCells(g, x).filter((n) => seen.has(key(n)));
-        for (const r of cellRiders(g, x).sort((a, b) => a.lane - b.lane)) {
-          const t = targets.find((n) => cellFree(g, n, r.id) >= 0);
-          if (!t) { if (x.l == null) r.lane = freeLane(g, x.p, r.id); continue; }
-          moves.push({ rider: r.id, from: x.p, to: t.p });
-          r.lane = cellFree(g, t, r.id);
-          r.pos = t.p;
-        }
-      }
-    }
+    // Check level cells on both split lanes before either moves.
+    const opens = cells.map(openOf);
+    cells.forEach((c, i) => run(c, i ? opens[i].filter((n) => cellFree(g, n) >= 0) : opens[i]));
   }
   return moves;
 }
