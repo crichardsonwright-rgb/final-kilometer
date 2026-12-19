@@ -41,8 +41,9 @@ export const SHAPES = {
 };
 // Roundabout: 3 two-lane squares (the last is the fork), then the split: inner lane 3 squares, outer lane 5.
 export const RA_TER = 'eefooooo';
-// Terrain letters: - flat, u climb, d descent, c cobbles, s feed zone, h sharp bend (flat, crash risk).
-export const TER = { '-': 'flat', u: 'up', d: 'down', c: 'cobble', s: 'supply', h: 'flat', e: 'flat', f: 'flat', o: 'flat', w: 'flat', n: 'flat' };
+// Terrain letters: - flat, u climb, d descent, c cobbles (1 lane), k cobbles wide enough for 2 lanes,
+// s feed zone, h sharp bend (flat, crash risk).
+export const TER = { '-': 'flat', u: 'up', d: 'down', c: 'cobble', k: 'cobble', s: 'supply', h: 'flat', e: 'flat', f: 'flat', o: 'flat', w: 'flat', n: 'flat' };
 const TERC = { flat: '-', up: 'u', down: 'd', cobble: 'c', supply: 's' };
 export const BOX = [
   ['S', 'uuuuuu'], ['S', 'uuuuuu'], ['S', '--uuuu'], ['S', 'uuuu--'], ['S', 'uuuddd'], ['S', 'dddddd'],
@@ -82,7 +83,7 @@ export function setTurn(t, turn) { if (t.tc) return t; t.turn = turn; if (t.pc &
 // letter, or a number written with * such as 9*). Only shape, squares, terrain and lanes are copied.
 // Shapes: S straight, G 45° curve, T 90° curve, O roundabout, Z sharp corners (two square 90° corners
 // making a U-turn), start/finish. Curves turn the way the tile does when ridden from its tab end.
-// Terrain per square: - flat, u climb, d descent, c cobbles (1 lane), s supply zone (3 lanes, min speed 4),
+// Terrain per square: - flat, u climb, d descent, c cobbles (1 lane), k cobbles (2 lanes), s supply zone (3 lanes, min speed 4),
 // w wide road (3 lanes), n wet single-lane square of a sharp-corners tile (crash if blocked). '?' in note = side not photographed yet.
 export const TILESET = (() => {
   const T = {};
@@ -117,12 +118,13 @@ export const TILESET = (() => {
   // Peloton: 3-lane start, breakaway, supply zones, cobbles, bonus tile.
   add('1', 'start', 'ww', null, { gridLanes: 3 }); add('1*', 'start', 'w', null, { gridLanes: 3, grid: 5 });
   add('2', 'S', 'wwww--'); add('2*', 'S', '------');
-  add('3', 'S', 'sssss-'); add('3*', 'S', '--cccc');
-  add('4', 'S', 'sssss-'); add('4*', 'S', 'cccc--');
-  add('5', 'S', 'cccccc'); add('5*', 'S', 'cc----');
-  add('6', 'S', 'cccccc'); add('6*', 'S', 'ccccc-');
-  add('7', 'S', '--cccc'); add('7*', 'S', 'ccc---');
-  add('8', 'S', '---ccc'); add('8*', 'S', 'ccccc-');
+  // Cobbled squares are 1 lane (c) where the road narrows and 2 lanes (k) where it widens, as printed on each tile.
+  add('3', 'S', 'sssss-'); add('3*', 'S', '--cckc');
+  add('4', 'S', 'sssss-'); add('4*', 'S', 'ckcc--');
+  add('5', 'S', 'ckckcc'); add('5*', 'S', 'cc----');
+  add('6', 'S', 'cckccc'); add('6*', 'S', 'ccckc-');
+  add('7', 'S', '--cckc'); add('7*', 'S', 'ckc---');
+  add('8', 'S', '---ckc'); add('8*', 'S', 'cckcc-');
   add('9', 'S', 'ss-'); add('9*', 'S', 'ww-');
   for (const t of Object.values(T)) { t.dark = /^[A-Z]$|\*$/.test(t.code); t.tile = t.code.replaceAll('*', '').toLowerCase(); }
   return T;
@@ -742,7 +744,7 @@ export function buildTrack(def, weatherOn, rng = Math.random) {
     }
     let k = 0;
     for (const c of tileInfo(tile).ter) {
-      const q = { t: TER[c], lanes: c === 'w' ? 3 : c === 'n' ? 1 : TERRAIN[TER[c]].lanes };
+      const q = { t: TER[c], lanes: c === 'w' ? 3 : c === 'n' ? 1 : c === 'k' ? 2 : TERRAIN[TER[c]].lanes };
       if (c === 'h') q.hazard = true;
       if (c === 'n') { q.hazard = true; q.narrow = true; }
       if (c === 'f') q.fork = true;

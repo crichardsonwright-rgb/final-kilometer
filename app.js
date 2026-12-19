@@ -1842,7 +1842,7 @@ function libraryCopy(src, forStage) {
 }
 
 const TERRAIN_COLOR = { flat: 'var(--flat)', up: 'var(--up)', down: 'var(--down)', cobble: 'var(--cobble)', supply: 'var(--supply)' };
-const cellsHtml = (ter) => [...ter].map((ch) => `<i class="cell ${ch === 'h' ? 'hz' : ''}" style="background:${TERRAIN_COLOR[E.TER[ch]]}">${ch === 'u' ? '▲' : ch === 'd' ? '▼' : ''}</i>`).join('');
+const cellsHtml = (ter) => [...ter].map((ch) => `<i class="cell ${ch === 'h' ? 'hz' : ''}" style="background:${TERRAIN_COLOR[E.TER[ch]]}">${ch === 'u' ? '▲' : ch === 'd' ? '▼' : ch === 'k' ? '‖' : ''}</i>`).join('');
 const raCells = () => `${cellsHtml('---')}<i class="cell racell">3|5</i>`;
 const POINT_CYCLE = [null, ['sprint', 'minor'], ['sprint', 'major'], ['mountain', 'minor'], ['mountain', 'major']];
 
