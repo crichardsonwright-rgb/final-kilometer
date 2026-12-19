@@ -1275,9 +1275,16 @@ export function effectiveMove(g, pos, value, crashed = false, card = null, lane 
   if (sq[pos].t === 'supply' && v < 4) { v = 4; notes.push('feed zone: min 4'); }
   if (crashed) { v = Math.max(0, v - 2); notes.push('back on the bike: -2'); }
   const start = { p: pos, l: sq[pos].split ? lane : null };
-  const climb = sq[pos].t === 'up' || pathFrom(g, start, v, branch).some((c) => sq[c.p].t === 'up');
+  const onClimb = sq[pos].t === 'up';
+  // Squares of flat road before the foot of the climb (only counts when starting off the climb).
+  const foot = onClimb ? 0 : pathFrom(g, start, v, branch).findIndex((c) => sq[c.p].t === 'up');
+  const climb = onClimb || foot >= 0;
   const cap = hasPower(card, 'U') ? Math.max(5, value) : hasPower(card, 'C') ? 6 : hasPower(card, 'K') ? 7 : 5;
-  if (climb && v > cap) { v = cap; notes.push(`climb: max ${cap}`); }
+  if (climb && v > cap) {
+    // Riding up to a climb: you may always use the climb limit, or ride on to the last square before
+    // the climb if that is further (e.g. climb 8 squares away, play a 9: stop on square 8).
+    if (foot > cap) { v = foot; notes.push('climb ahead: up to the foot'); } else { v = cap; notes.push(`climb: max ${cap}`); }
+  }
   return { v, notes };
 }
 

@@ -112,7 +112,7 @@ const WX_ICON = { tail: '⏩', head: '⏪', cross: '↔', wet: '💧' };
 function legendHtml(track) {
   const has = (f) => track.squares.some(f);
   const items = [[PAL.flat, 'Flat road', true],
-    [PAL.up, 'Climb: moves capped at 5', has((q) => q.t === 'up')],
+    [PAL.up, 'Climb: moves capped at 5 (riding up to it, you can still reach the foot)', has((q) => q.t === 'up')],
     [PAL.down, 'Descent: every card counts as at least 5', has((q) => q.t === 'down')],
     [PAL.cobble, 'Cobbles: 1 lane, no slipstream', has((q) => q.t === 'cobble')],
     [PAL.supply, 'Feed zone: 3 lanes, every card at least 4', has((q) => q.t === 'supply')]]
@@ -1712,7 +1712,7 @@ function renderRules() {
   <h3>2. Move</h3>
   <p>Everyone reveals. The rider in front moves first (right-hand lane first on the same square), then the next, and so on. A rider moves exactly the value of the card. Riders can pass through others but can't stop on a full square. If the square is full, they stop on the first free square behind it.</p>
   <p>On the race screen you can watch this happen: each rider rides square by square, touching down on every square (beside anyone already there). If the square they were aiming for is full, it glows red and the rider drops back to the first free square. Tap Skip to jump to the end of the round.</p>
-  <ul><li><b>Climbs</b> (red): if a move starts on or passes through a climb, it's capped at 5.</li>
+  <ul><li><b>Climbs</b> (red): if a move starts on or passes through a climb, it's capped at 5. Riding up to a climb, you can still go as far as the last square before it (a 9 with the climb 8 squares away takes you 8).</li>
   <li><b>Descents</b> (blue): starting on a descent, every card counts as at least 5.</li>
   <li><b>Feed zone</b> (mustard, 3 lanes, extended stages only): starting here, every card counts as at least 4.</li>
   <li><b>Cobbles</b> (brown): a single lane, and no slipstream.</li>
