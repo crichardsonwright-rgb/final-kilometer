@@ -842,6 +842,20 @@ export const ARCHETYPES = {
     { id: 'cobbles', name: 'Cobbles sprinter', blurb: 'A 4 and two 9s are swapped for a nimble 5 and two nimble 9s.', remove: [4, 9, 9], add: ['N5', 'N9', 'N9'] },
   ],
 };
+// Pack check for a human rider: every energy card the rider owns this stage (played ones included,
+// since they only leave the pack when played) against those still to come in deck, recycled pile and hand.
+export function packCount(r) {
+  const live = [...r.deck, ...r.recycle, ...(r.hand || [])];
+  const left = {};
+  for (const c of live) if (c !== 'F') left[c] = (left[c] || 0) + 1;
+  const start = {};
+  for (const c of [...live, ...(r.used || [])]) if (c !== 'F') start[c] = (start[c] || 0) + 1;
+  const rows = Object.keys(start).map((k) => {
+    const card = /^\d+$/.test(k) ? +k : k;
+    return { card, start: start[k], left: left[k] || 0 };
+  }).sort((a, b) => cardValue(a.card) - cardValue(b.card) || cardPowers(a.card).length - cardPowers(b.card).length || String(a.card).localeCompare(String(b.card)));
+  return { rows, tired: live.filter((c) => c === 'F').length, startTired: r.startTired || 0 };
+}
 export const archetypeCopies = (players) => (players >= 4 ? 2 : 1);
 
 export function buildDeck(type, archetypeId = 'std') {
@@ -870,9 +884,11 @@ export function newGame(opts, rng = Math.random) {
   const riders = {};
   const used = new Set(opts.players.map((p) => p.color));
   const spare = COLORS.filter((c) => !used.has(c.id));
-  const mkRider = (team, type, deck) => {
+  const mkRider = (team, type, deck, arch) => {
     const id = `${team.id}-${type}`;
     riders[id] = { id, team: team.id, type, pos: -1, lane: -1, deck, recycle: [], hand: null, played: null, crashed: false };
+    // Human riders remember their specialist and the tired cards they started with, for the pack check.
+    if (arch !== undefined) Object.assign(riders[id], { arch: arch || 'std', startTired: deck.filter((c) => c === 'F').length });
     team.riders.push(id);
   };
   opts.players.forEach((p, i) => {
@@ -880,8 +896,8 @@ export function newGame(opts, rng = Math.random) {
     teams.push(team);
     const fat = Array(opts.startFatigue || 0).fill('F');
     const carry = opts.carry || {};
-    mkRider(team, 'R', shuffle(carry[`${team.id}-R`] || [...buildDeck('R', p.arch?.R), ...fat.slice(0, Math.ceil(fat.length / 2))], rng));
-    mkRider(team, 'S', shuffle(carry[`${team.id}-S`] || [...buildDeck('S', p.arch?.S), ...fat.slice(Math.ceil(fat.length / 2))], rng));
+    mkRider(team, 'R', shuffle(carry[`${team.id}-R`] || [...buildDeck('R', p.arch?.R), ...fat.slice(0, Math.ceil(fat.length / 2))], rng), p.arch?.R || 'std');
+    mkRider(team, 'S', shuffle(carry[`${team.id}-S`] || [...buildDeck('S', p.arch?.S), ...fat.slice(Math.ceil(fat.length / 2))], rng), p.arch?.S || 'std');
   });
   if (opts.peloton) {
     const c = spare.shift();
