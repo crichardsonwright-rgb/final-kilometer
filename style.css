@@ -204,6 +204,12 @@ i.cell { display: inline-block; width: 18px; height: 28px; text-align: center; l
 .ptag { font-size: 12px; font-weight: 700; padding: 3px 8px; border-radius: 10px; border: 1.5px solid var(--ink); }
 .ptag.sprint { background: #3f9b4a; color: #fff; }
 .ptag.mountain { background: #fff; color: var(--ink); background-image: radial-gradient(#c62828 1.4px, transparent 1.6px); background-size: 9px 9px; }
+button.ptag { font-family: inherit; cursor: pointer; }
+.ptag.sel { outline: 3px solid var(--sun); outline-offset: 1px; }
+.ptedit h3 { margin: 0 0 4px; }
+.ptvals { gap: 8px; flex-wrap: wrap; }
+.ptvals label { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.ptvals input { width: 3.4em; font: inherit; font-size: 18px; text-align: center; padding: 6px 4px; border-radius: 10px; border: 1px solid var(--line); }
 i.cell.racell { width: 34px; background: var(--tree2, #7ea36f); color: var(--ink); font-size: 10px; font-weight: 800; }
 .board .danger { animation: dangerGlow .45s ease-in-out infinite alternate; }
 @keyframes dangerGlow { from { opacity: .55; } to { opacity: 1; } }

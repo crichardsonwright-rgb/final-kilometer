@@ -50,7 +50,11 @@ function coursePack() { try { return cleanCoursePack({ format: 'fk-coursepack-1'
 // big: 5 or more teams in the race, so use the card's 5-6 player side when it has one.
 function packCourses(big = false) { return (coursePack() || []).map((c) => ({ ...E.courseFromCode(big && c.code56 ? c.code56 : c.code), id: c.id, name: c.name, blurb: c.note || 'From your stage cards.', group: c.group, stage: c.stage })); }
 const teamCount = (st) => st.players.length + (st.peloton ? 1 : 0) + (st.powerhouse ? 1 : 0);
-const gtStages = (st) => packCourses(teamCount(st) >= 5).filter((c) => c.group === 'gt').sort((a, b) => (a.stage ?? 99) - (b.stage ?? 99));
+// Tour stages: the pack's Grand Tour stages plus your own courses marked as stage race stages
+// (e.g. a one-day course with jersey points added), which ride after the pack stage with the same number.
+const myStages = () => myCourses().filter((c) => c.stageRace).map((c) => ({ ...c, stage: Number.isInteger(c.slot) ? c.slot : null, mine: true }));
+const gtStages = (st) => [...packCourses(teamCount(st) >= 5).filter((c) => c.group === 'gt'), ...myStages()].sort((a, b) => (a.stage ?? 99) - (b.stage ?? 99));
+const stageLabel = (c) => (c.mine ? c.name : `Stage ${c.stage ?? c.name}`);
 const TOUR_LENGTHS = [3, 5, 7, 9, 14, 21];
 const tourLen = (st) => TOUR_LENGTHS.find((k) => k === st.tourLen) || 5;
 // Pick n stages spread across the Grand Tour: keeps the order of the stage numbers.
@@ -352,7 +356,7 @@ function profileBar(def) {
 // ---- Course facts (built once per course and cached) ----
 const factCache = new Map();
 function courseFacts(def) {
-  const key = `${def.id}|${JSON.stringify(def.tiles || def.code || '').length}|${def.extended ? 1 : 0}`;
+  const key = `${def.id}|${JSON.stringify([def.tiles || def.code || '', def.points || '', def.noPoints, def.tt])}|${def.extended ? 1 : 0}`;
   if (factCache.has(key)) return factCache.get(key);
   const track = E.buildTrack(def, false);
   const st = E.stageStats(def);
@@ -506,14 +510,14 @@ function coursePreview(st, c) {
     <div class="facts"><div><b>${f.squares}</b>squares</div><div><b>${f.sprint}</b>sprint pts</div><div><b>${f.mountain}</b>mountain pts</div></div>
     <p class="hint center">${esc(f.words.join(' · '))}${c.tiles?.some((x) => x.tc) ? ` · tiles ${esc(E.tileCodesOf(c.tiles))}` : ''}</p>
     <button class="btn" data-a="choose">Choose this course</button>
-    <div class="row">${c.grp === 'mine' ? '<button class="btn secondary" data-a="edit">Edit</button><button class="btn secondary" data-a="code">Share code</button>' : '<button class="btn secondary" data-a="copy">Copy to my courses</button>'}<button class="btn secondary" data-a="close">Close</button></div>
+    <div class="row">${c.grp === 'mine' ? '<button class="btn secondary" data-a="edit">Edit</button><button class="btn secondary" data-a="code">Share code</button>' : '<button class="btn secondary" data-a="stagev">Stage race version</button><button class="btn secondary" data-a="copy">Copy to my courses</button>'}<button class="btn secondary" data-a="close">Close</button></div>
     <div id="codeBox"></div></div>`;
   m.addEventListener('click', (e) => {
     const a = e.target.dataset?.a;
     if (e.target === m || a === 'close') m.remove();
     if (a === 'choose') { m.remove(); st.trackId = c.id; saveSetup(st); go('setup', { setup: st, step: ui.step + 1 }); }
     if (a === 'edit') { m.remove(); openEditor(JSON.parse(JSON.stringify(myCourses().find((x) => x.id === c.id))), st, { screen: 'setup', step: ui.step }); }
-    if (a === 'copy') { m.remove(); const src = packCourses().find((x) => x.id === c.id); openEditor({ ...JSON.parse(JSON.stringify(src)), id: `c-${Date.now().toString(36)}`, group: undefined, isNew: true }, st, { screen: 'setup', step: ui.step }); }
+    if (a === 'copy' || a === 'stagev') { m.remove(); const src = packCourses().find((x) => x.id === c.id); openEditor(libraryCopy(src, a === 'stagev'), st, { screen: 'setup', step: ui.step }, a === 'stagev' ? { edMode: 'points' } : {}); }
     if (a === 'code') showCode(myCourses().find((x) => x.id === c.id), m.querySelector('#codeBox'));
   });
   document.body.appendChild(m);
@@ -531,7 +535,7 @@ function stepStages(st) {
     <div class="row"><button class="mini" id="tpAuto">${real ? 'Last stages in the pack' : 'Pick for me'}</button><button class="mini" id="tpClear">Clear</button></div>
     <div class="carwrap"><button class="carnav" data-dir="-1" aria-label="Previous stage">‹</button>
     <div class="carousel" id="car">${list.map((c, k) => { const x = courseFacts(c); const on = st.tourPick.includes(c.id); return `<div class="scard ${on ? 'on' : ''}" data-k="${k}" data-id="${esc(c.id)}">
-      <div class="shead"><b>Stage ${esc(c.stage ?? c.name)}</b><small>${k + 1} of ${list.length}</small></div>
+      <div class="shead"><b>${esc(stageLabel(c))}</b><small>${k + 1} of ${list.length}</small></div>
       <div class="smap" data-map="${k}"></div>
       <div class="profile">${elevationStrip(x.track, [], { width: 300, height: 40 })}</div>
       <div class="facts"><div><b>${x.squares}</b>squares</div><div><b>${x.sprint}</b>sprint</div><div><b>${x.mountain}</b>mountain</div></div>
@@ -634,11 +638,11 @@ function stepSummary(st) {
   const restAt = E.restDayAfter(t.picked.length || n);
   const restOn = n > 7 || (n === 7 && st.tourRest);
   const probs = tourPickProblems(st, list);
-  return `<div class="stagegrid">${list.map((c, k) => { const x = courseFacts(c); const on = st.tourPick.includes(c.id); return `<button class="stagepick ${on ? 'sel' : ''}" data-goto="${k}"><b>${esc(c.stage ?? c.name)}</b><small>${x.squares} sq${x.tt ? `<br>${x.tt.toUpperCase()}` : x.summit ? '<br>▲ finish' : ''}</small></button>`; }).join('')}</div>
+  return `<div class="stagegrid">${list.map((c, k) => { const x = courseFacts(c); const on = st.tourPick.includes(c.id); return `<button class="stagepick ${on ? 'sel' : ''}" data-goto="${k}"><b>${c.mine ? '★' + esc(c.stage ?? '') : esc(c.stage ?? c.name)}</b><small>${x.squares} sq${x.tt ? `<br>${x.tt.toUpperCase()}` : x.summit ? '<br>▲ finish' : ''}</small></button>`; }).join('')}</div>
     <p class="hint">Dark stages are in your tour. Tap any stage to go back to its card.</p>
     ${probs.length ? `<p class="warn">${probs.map(esc).join('<br>')}</p>` : ''}
     <div class="box tourtot"><table class="sheet-t"><tbody>
-      <tr><td>Stages</td><td class="num">${t.picked.length}${t.picked.length ? ` (${t.picked.map((c) => esc(c.stage ?? c.name)).join(', ')})` : ''}</td></tr>
+      <tr><td>Stages</td><td class="num">${t.picked.length}${t.picked.length ? ` (${t.picked.map((c) => esc(c.mine ? c.name : c.stage ?? c.name)).join(', ')})` : ''}</td></tr>
       <tr><td>Total distance</td><td class="num">${t.sq} squares</td></tr>
       <tr><td>Sprint points on offer</td><td class="num">${t.sp}</td></tr>
       <tr><td>Mountain points on offer</td><td class="num">${t.mt}</td></tr>
@@ -830,7 +834,7 @@ function renderCourses() {
   const mine = myCourses();
   app.innerHTML = `${backHeader('Course workshop')}
   <div class="panel"><h2>My courses</h2>
-    ${mine.length ? mine.map((c) => { const f = courseFacts(c); return `<div class="crow static"><span class="ct"><b>${esc(c.name)}</b><small>${f.squares} squares · ${esc(f.words.join(' · '))}</small></span><span class="cmini">${f.mini}</span></div>
+    ${mine.length ? mine.map((c) => { const f = courseFacts(c); return `<div class="crow static"><span class="ct"><b>${esc(c.name)}</b><small>${c.stageRace ? `★ stage race${Number.isInteger(c.slot) ? ` (stage ${c.slot})` : ''} · ` : ''}${f.squares} squares · ${esc(f.words.join(' · '))}</small></span><span class="cmini">${f.mini}</span></div>
       <div class="row crowtools"><button class="mini" data-edit="${esc(c.id)}">Edit</button><button class="mini" data-code="${esc(c.id)}">Share code</button></div>`; }).join('') : '<p class="hint">None yet. Make one below, or copy a pack course from New race › Choose a course.</p>'}
     <div id="codeBox"></div></div>
   <div class="panel"><h2>Random course</h2>
@@ -841,6 +845,7 @@ function renderCourses() {
     <p class="hint">Built from your tile box: each tile once, white or black side, turning the way the real tiles do.</p>
     <button class="btn" id="genBtn">Generate a random course</button></div>
   <div class="panel"><h2>Build your own</h2>
+    <button class="btn secondary" id="libBtn">Start from a course in the library</button>
     <button class="btn secondary" id="tileBtn">Type tile codes from a stage card</button>
     <div class="row"><button class="btn secondary" id="blankBtn">Start from a flat course</button><button class="btn secondary" id="pasteBtn">Paste a code</button></div>
     <div id="pasteBox"></div></div>`;
@@ -861,6 +866,19 @@ function bindCourseTools(st, ret) {
   const open = (course) => openEditor(course, st, ret);
   document.getElementById('genBtn').onclick = () => open({ ...E.generateTileCourse({ style: ui.genStyle || 'hilly', summit: !!ui.genSummit, extended: !!ui.genExt, gt: ui.genGT !== false }), isNew: true });
   document.getElementById('blankBtn').onclick = () => open({ id: `c-${Date.now().toString(36)}`, name: 'My course', blurb: 'Custom course.', tiles: E.parseTileCodes('a b c v'), isNew: true });
+  document.getElementById('libBtn').onclick = () => {
+    const box = document.getElementById('pasteBox');
+    const groups = [['single', 'Single races'], ['fan', 'Fan-made'], ['gt', 'Grand Tour stages'], ['mine', 'My courses']];
+    const list = [...packCourses().map((c) => ({ ...c, grp: c.group })), ...myCourses().map((c) => ({ ...c, grp: 'mine' }))];
+    box.innerHTML = list.length ? `<p class="hint">Pick a course to make a stage race version of it. You get a copy to change (points, finish tile, stage number); the original stays as it is.</p>
+      ${groups.filter(([k]) => list.some((c) => c.grp === k)).map(([k, t]) => `<h3>${t}</h3><div class="clist">${list.filter((c) => c.grp === k).map((c) => { const f = courseFacts(c); return `<button class="crow" data-lib="${esc(c.id)}"><span class="ct"><b>${esc(c.name)}</b><small>${f.squares} squares · ${esc(f.words.join(' · '))}</small></span><span class="cmini">${f.mini}</span></button>`; }).join('')}</div>`).join('')}`
+      : '<p class="hint">The library is empty. Load your course pack in Settings first.</p>';
+    box.querySelectorAll('[data-lib]').forEach((el) => el.addEventListener('click', () => {
+      const src = list.find((c) => c.id === el.dataset.lib);
+      if (src) openEditor(libraryCopy(src, true), st, ret, { edMode: 'points' });
+    }));
+    box.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  };
   document.getElementById('tileBtn').onclick = () => {
     const box = document.getElementById('pasteBox');
     box.innerHTML = `<p class="hint">Type the tiles in order from the card's setup line. Letters as printed (lower case = white box, capitals = black box). For a black-box number add a star: 9*. Spaces are optional, e.g. <b>a b E k 9* … u</b></p>
@@ -1369,7 +1387,15 @@ function showCode(def, box) {
   };
 }
 
-function openEditor(course, setup, ret) { go('editor', { course, setup, ret }); }
+function openEditor(course, setup, ret, extra = {}) { go('editor', { course, setup, ret, ...extra }); }
+// A copy of a library course to edit and save as your own: the original (pack or saved course) is left as it is.
+// forStage: a stage race version, listed with the Grand Tour stages, with jersey points to place.
+function libraryCopy(src, forStage) {
+  const c = JSON.parse(JSON.stringify(src));
+  for (const k of ['group', 'grp', 'stage', 'mine', 'noPoints', 'code', 'code56', 'isNew']) delete c[k];
+  const name = forStage && !src.stageRace ? `${src.name} (stage)` : src.grp === 'mine' || src.mine ? `${src.name} (copy)` : src.name;
+  return { ...c, id: `c-${Date.now().toString(36)}`, name: name.slice(0, 30), blurb: forStage ? `Stage race version of ${src.name}.`.slice(0, 80) : 'Custom course.', stageRace: forStage || !!src.stageRace, isNew: true };
+}
 
 const TERRAIN_COLOR = { flat: 'var(--flat)', up: 'var(--up)', down: 'var(--down)', cobble: 'var(--cobble)', supply: 'var(--supply)' };
 const cellsHtml = (ter) => [...ter].map((ch) => `<i class="cell ${ch === 'h' ? 'hz' : ''}" style="background:${TERRAIN_COLOR[E.TER[ch]]}">${ch === 'u' ? '▲' : ch === 'd' ? '▼' : ''}</i>`).join('');
@@ -1388,6 +1414,9 @@ function renderEditor() {
   const used = new Set(tiles.filter((t) => t.pc).map((t) => t.pc));
   const left = (shape) => E.BOX.filter((p) => p.s === shape && !used.has(p.id));
   const codes = tcMode ? E.tileCodesOf(tiles).split(/\s+/).filter(Boolean) : [];
+  const finSwap = { u: 'v', U: 'V' }[codes.at(-1)];
+  const autoPts = c.points.length ? [] : E.buildTrack({ ...c, noPoints: false }, false).points || [];
+  const selPt = mode === 'points' ? c.points.find((p) => p.pos === ui.selPt) : null;
   const setCodes = (list) => { c.tiles = E.parseTileCodes(list.join(' ')); };
   const tcRow = (t, i) => {
     if (t.k === 'finish') return '';
@@ -1440,18 +1469,27 @@ function renderEditor() {
   app.innerHTML = `${header('Course builder')}
     <label class="field">Name<input type="text" id="cname" value="${esc(c.name)}" maxlength="30"></label>
     <label class="toggle"><input type="checkbox" id="cext" ${c.extended ? 'checked' : ''}><span>Extended stage<small>Riders who reach the end of the feed zone trigger a refresh: everyone takes back up to 24 energy of played cards.</small></span></label>
+    <label class="toggle"><input type="checkbox" id="csr" ${c.stageRace ? 'checked' : ''}><span>Stage race stage<small>List it with the Grand Tour stages when you pick a tour. Jersey points are used there.</small></span></label>
+    ${c.stageRace ? `<label class="field">Ride it as stage (1 to 21, optional)<input type="number" id="cslot" min="1" max="21" inputmode="numeric" value="${Number.isInteger(c.slot) ? c.slot : ''}" placeholder="Last"></label>
+    <p class="hint">Tours ride their stages in stage order. This course goes just after the pack's stage with this number; left empty, it comes last.</p>` : ''}
     <div class="panel" style="padding:10px 14px"><b>${chk.length}</b> squares to the line · <b>${chk.sections}</b> climb/cobble sections
       ${chk.warnings.map((w) => `<div class="warn">⚠️ ${esc(w)}</div>`).join('')}</div>
     <div class="chips"><button class="chip ${mode === 'pieces' ? 'sel' : ''}" data-mode="pieces">Pieces</button><button class="chip ${mode === 'points' ? 'sel' : ''}" data-mode="points">Sprint &amp; mountain points</button></div>
     ${boardHtml({ maxH: '42vh' })}
-    ${mode === 'points' ? `<p class="hint">Tap a square to place points there (tap again to change): small sprint 2/1 → big sprint 5/3/1 → small mountain 2/1 → big mountain 5/3/1 → none. Points are used in tour stages. With none placed, the game picks them from the course profile${tcMode ? ' using the Grand Tour rules, the same way the stage cards do' : ''}.</p>
-      <div class="ptlist">${c.points.length ? c.points.slice().sort((a, b) => a.pos - b.pos).map((p) => `<span class="ptag ${p.side}">${p.side === 'sprint' ? 'Sprint' : 'Mountain'} ${p.size === 'major' ? '5/3/1' : '2/1'} · ${chk.length + E.START_ZONE - p.pos} to go</span>`).join('') : '<span class="hint">No points placed.</span>'}</div>
-      ${c.points.length ? '<button class="btn secondary" id="clearPts">Remove all points</button>' : ''}`
+    ${mode === 'points' ? `<p class="hint">Tap a square to place points there (tap again to change): small sprint 2/1 → big sprint 5/3/1 → small mountain 2/1 → big mountain 5/3/1 → none. Tap a marker in the list to change its points, for example double points on the race's highest climb. Points are used in tour stages. With none placed, the game picks them from the course profile${tcMode ? ' using the Grand Tour rules, the same way the stage cards do' : ''}.</p>
+      <div class="ptlist">${c.points.length ? c.points.slice().sort((a, b) => a.pos - b.pos).map((p) => `<button class="ptag ${p.side} ${selPt && selPt.pos === p.pos ? 'sel' : ''}" data-pt="${p.pos}">${p.side === 'sprint' ? 'Sprint' : 'Mountain'} ${E.pilePoints(p).join('/')}${E.validPts(p.pts) ? ' ★' : ''} · ${chk.length + E.START_ZONE - p.pos} to go</button>`).join('') : `<span class="hint">No points placed${autoPts.length ? ` (the game would use: ${autoPts.map((p) => `${p.side} ${E.pilePoints(p).join('/')} at ${chk.length + E.START_ZONE - p.pos} to go`).join(', ')})` : ''}.</span>`}</div>
+      ${selPt ? `<div class="panel ptedit"><h3>${selPt.side === 'sprint' ? 'Sprint' : 'Mountain'} · ${chk.length + E.START_ZONE - selPt.pos} to go</h3>
+        <p class="hint">Points for 1st, 2nd, 3rd… over the line here. Usual: ${E.DEFAULT_PTS[selPt.size === 'major' ? 'major' : 'minor'].join('/')}.</p>
+        <div class="row ptvals">${E.pilePoints(selPt).map((v, k) => `<label><small>${k + 1}${['st', 'nd', 'rd'][k] || 'th'}</small><input type="number" min="0" max="50" inputmode="numeric" data-pv="${k}" value="${v}"></label>`).join('')}</div>
+        <div class="row"><button class="mini" id="ptDouble">Double points</button><button class="mini" id="ptNormal">Usual points</button><button class="mini" id="ptMore" ${E.pilePoints(selPt).length >= 5 ? 'disabled' : ''}>+ a place</button><button class="mini" id="ptLess" ${E.pilePoints(selPt).length <= 1 ? 'disabled' : ''}>− a place</button></div></div>` : ''}
+      <div class="row">${!c.points.length && autoPts.length ? '<button class="btn secondary" id="usePts">Start from these points</button>' : ''}${c.points.length ? '<button class="btn secondary" id="clearPts">Remove all points</button>' : ''}</div>`
     : tcMode ? `<p class="hint">Built from your tile box: lower case and plain numbers are white sides, capitals and starred numbers (9*) are black sides. Each tile is used once and turns the way the real tile does. Turn a tile over with white→black, tap a row to select it (new tiles go after it). Untangle turns over tiles that have the same road on both sides to stop the road crossing itself. You can also type the codes and tap Rebuild.</p>
     <div class="tiles">${tiles.map(tcRow).join('')}</div>
     <p class="hint">Left in the box: ${TC_GROUPS.map(([k, label]) => `${tcLeft(k).length} ${label.toLowerCase()}`).join(', ')}.</p>
     <div class="addbar">${TC_GROUPS.map(([k, label]) => `<button class="chip" data-add="${k}" ${tcLeft(k).length ? '' : 'disabled'}>+ ${label}</button>`).join('')}</div>
     ${tcPicker}
+    ${finSwap ? `<button class="btn secondary" id="finSwap">Use the Grand Tour finish (${finSwap})</button>` : ''}
+    <p class="hint">Finish times don't depend on the finish tile: the game times riders by how far past the line they are on any finish. The v/V tile only adds a third lane past the line, as on the Grand Tour board.</p>
     <button class="btn secondary" id="untangle">🔀 Untangle the road</button>
     <textarea id="tcEdit" rows="2" autocapitalize="off" autocorrect="off" spellcheck="false" style="width:100%;font:inherit;font-size:16px;border-radius:10px;border:1px solid var(--line);padding:8px">${esc(E.tileCodesOf(tiles))}</textarea>
     <button class="btn secondary" id="tcRebuild">Rebuild from codes</button>`
@@ -1470,7 +1508,7 @@ function renderEditor() {
   bindMenu();
   const prev = g;
   g = { track: E.buildTrack(c, false), riders: {}, teams: [] };
-  const toks = (c.points.length ? c.points : g.track.points || []).map((p) => ({ ...p, left: p.size === 'major' ? [5, 3, 1] : [2, 1] }));
+  const toks = (c.points.length ? c.points : autoPts).map((p) => ({ ...p, left: E.pilePoints(p) }));
   const allSq = [...Array(g.track.finish - E.START_ZONE + 1)].map((_, k) => k + E.START_ZONE);
   drawBoard({ game: g, labels: true, clash: chk.clashTile, tokens: toks,
     highlight: mode === 'points' ? allSq : sel != null && tiles[sel] && tiles[sel].k !== 'finish' ? tileSquares(sel) : [],
@@ -1482,14 +1520,34 @@ function renderEditor() {
       if (i >= 0) c.points.splice(i, 1);
       if (nx) c.points.push({ pos, side: nx[0], size: nx[1] });
       ui.edFocus = pos;
+      ui.selPt = nx ? pos : null;
       rerender();
     } : null });
   g = prev;
   const rerender = () => { const y = window.scrollY; const wrap = document.querySelector('.boardwrap'); const sx = wrap?.scrollLeft, sy = wrap?.scrollTop; renderEditor(); window.scrollTo(0, y); const w2 = document.querySelector('.boardwrap'); if (w2 && mode === 'points' && ui.edMode === 'points') w2.scrollTo(sx, sy); };
-  const shiftPoints = (fromSq, delta) => { c.points = c.points.filter((p) => delta >= 0 || p.pos < fromSq || p.pos >= fromSq - delta).map((p) => (p.pos >= fromSq ? { ...p, pos: p.pos + delta } : p)); };
+  const shiftPoints = (fromSq, delta) => {
+    c.points = c.points.filter((p) => delta >= 0 || p.pos < fromSq || p.pos >= fromSq - delta).map((p) => (p.pos >= fromSq ? { ...p, pos: p.pos + delta } : p));
+    if (c.refreshAt >= fromSq) c.refreshAt = Math.max(fromSq, c.refreshAt + delta);
+  };
   document.getElementById('cname').oninput = (e) => { c.name = e.target.value; };
   document.getElementById('cext').onchange = (e) => { c.extended = e.target.checked; rerender(); };
-  app.querySelectorAll('[data-mode]').forEach((el) => el.addEventListener('click', () => { ui.edMode = el.dataset.mode; ui.pick = null; rerender(); }));
+  document.getElementById('csr').onchange = (e) => { c.stageRace = e.target.checked; rerender(); };
+  const slot = document.getElementById('cslot');
+  if (slot) slot.onchange = () => { const v = Math.floor(+slot.value); c.slot = slot.value !== '' && v >= 1 && v <= 21 ? v : undefined; slot.value = c.slot ?? ''; };
+  app.querySelectorAll('[data-pt]').forEach((el) => el.addEventListener('click', () => { const pos = +el.dataset.pt; ui.selPt = ui.selPt === pos ? null : pos; ui.edFocus = pos; rerender(); }));
+  if (selPt) {
+    const setPts = (v) => { if (E.validPts(v) && v.join() !== E.DEFAULT_PTS[selPt.size === 'major' ? 'major' : 'minor'].join()) selPt.pts = v; else delete selPt.pts; rerender(); };
+    app.querySelectorAll('[data-pv]').forEach((el) => el.addEventListener('change', () => { const v = E.pilePoints(selPt); v[+el.dataset.pv] = Math.max(0, Math.min(50, Math.floor(+el.value) || 0)); setPts(v); }));
+    document.getElementById('ptDouble').onclick = () => setPts(E.pilePoints(selPt).map((x) => Math.min(50, x * 2)));
+    document.getElementById('ptNormal').onclick = () => setPts(null);
+    document.getElementById('ptMore').onclick = () => { const v = E.pilePoints(selPt); setPts([...v, Math.max(0, (v.at(-1) || 1) - 1)].slice(0, 5)); };
+    document.getElementById('ptLess').onclick = () => setPts(E.pilePoints(selPt).slice(0, -1));
+  }
+  const up = document.getElementById('usePts');
+  if (up) up.onclick = () => { c.points = autoPts.map((p) => ({ pos: p.pos, side: p.side, size: p.size })); rerender(); };
+  const fs = document.getElementById('finSwap');
+  if (fs) fs.onclick = () => { const list = codes.slice(); list[list.length - 1] = finSwap; try { setCodes(list); rerender(); } catch (err) { document.getElementById('edMsg').textContent = err.message; } };
+  app.querySelectorAll('[data-mode]').forEach((el) => el.addEventListener('click', () => { ui.edMode = el.dataset.mode; ui.pick = null; ui.selPt = null; rerender(); }));
   app.querySelectorAll('[data-tile]').forEach((el) => el.addEventListener('click', () => { ui.selTile = +el.dataset.tile === sel ? null : +el.dataset.tile; rerender(); }));
   app.querySelectorAll('[data-side]').forEach((el) => el.addEventListener('click', (e) => { e.stopPropagation(); const t = tiles[+el.dataset.side]; t.side = t.side === 'A' ? 'B' : 'A'; ui.selTile = +el.dataset.side; rerender(); }));
   app.querySelectorAll('[data-turn]').forEach((el) => el.addEventListener('click', (e) => { e.stopPropagation(); const t = tiles[+el.dataset.turn]; E.setTurn(t, t.turn === 'L' ? 'R' : 'L'); ui.selTile = +el.dataset.turn; rerender(); }));
@@ -1567,7 +1625,8 @@ function renderEditor() {
   };
   const finish = (selectIt) => {
     const list = myCourses().filter((x) => x.id !== c.id);
-    const clean = { id: c.id, name: (c.name || '').trim() || 'My course', blurb: 'Custom course.', tiles: c.tiles, extended: !!c.extended, ...(c.points.length ? { points: c.points } : {}) };
+    const clean = { id: c.id, name: (c.name || '').trim() || 'My course', blurb: c.blurb || 'Custom course.', tiles: c.tiles, extended: !!c.extended, ...(c.points.length ? { points: c.points } : {}),
+      ...(c.tt ? { tt: c.tt } : {}), ...(c.extended && c.refreshAt >= 0 ? { refreshAt: c.refreshAt } : {}), ...(c.stageRace ? { stageRace: true, ...(Number.isInteger(c.slot) ? { slot: c.slot } : {}) } : {}) };
     if (selectIt) { list.push(clean); saveCourses(list); ui.setup.trackId = clean.id; }
     else saveCourses(list);
     if (!selectIt && ui.setup.trackId === c.id) ui.setup.trackId = 'riverside';

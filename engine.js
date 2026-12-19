@@ -636,14 +636,19 @@ function planPieces({ style, summit, extended, sharp, roundabouts }, rng) {
   return tiles;
 }
 
+// A marker's points: its own values (e.g. double points on the big climb) or the pile's usual 5/3/1 or 2/1.
+export const DEFAULT_PTS = { major: [5, 3, 1], minor: [2, 1] };
+export const validPts = (v) => Array.isArray(v) && v.length >= 1 && v.length <= 5 && v.every((x) => Number.isInteger(x) && x >= 0 && x <= 50);
+export const pilePoints = (p) => (validPts(p.pts) ? p.pts.slice() : DEFAULT_PTS[p.size === 'major' ? 'major' : 'minor'].slice());
+const ptCode = (p) => `${p.pos}${p.side === 'sprint' ? 's' : 'm'}${p.size === 'major' ? 'M' : 'm'}${validPts(p.pts) ? `[${p.pts.join('-')}]` : ''}`;
 // Share codes. FK2:name:tiles[:points]; tiles like 7B, 15AL, ~S------ (custom), F- / Fu (finish).
 export function courseToCode(def) {
   const name0 = encodeURIComponent(def.name).replace(/[.:]/g, (c) => '%' + c.charCodeAt(0).toString(16));
-  const pts0 = [...(def.points || []).map((p) => `${p.pos}${p.side === 'sprint' ? 's' : 'm'}${p.size === 'major' ? 'M' : 'm'}`), ...(def.refreshAt >= 0 ? [`${def.refreshAt}R`] : []), ...(def.noPoints && !def.points?.length ? ['none'] : [])].join(',');
+  const pts0 = [...(def.points || []).map(ptCode), ...(def.refreshAt >= 0 ? [`${def.refreshAt}R`] : []), ...(def.noPoints && !def.points?.length ? ['none'] : [])].join(',');
   const flags = (def.extended ? 'x' : '') + (def.tt === 'ttt' ? 't' : def.tt === 'itt' ? 'i' : '');
   if (def.tiles.every((t) => t.tc || t.k === 'finish')) return `FK3${flags}:${name0}:${def.tiles.filter((t) => t.tc).map((t) => t.tc).join('.')}${pts0 ? ':' + pts0 : ''}`;
   const tl = def.tiles.map((t) => (t.k === 'finish' ? 'F' + (t.t[0] === 'up' ? 'u' : '-') : t.pc ? `${t.pc}${t.side}${t.turn || ''}` : `~${t.s}${t.ter}${t.turn || ''}`)).join('.');
-  const pts = (def.points || []).map((p) => `${p.pos}${p.side === 'sprint' ? 's' : 'm'}${p.size === 'major' ? 'M' : 'm'}`).join(',');
+  const pts = (def.points || []).map(ptCode).join(',');
   const name = encodeURIComponent(def.name).replace(/[.:]/g, (c) => '%' + c.charCodeAt(0).toString(16));
   return `FK2${def.extended ? 'x' : ''}:${name}:${tl}${pts ? ':' + pts : ''}`;
 }
@@ -675,16 +680,17 @@ export function courseFromCode(code) {
   if (!tiles.some((t) => t.k === 'finish')) throw new Error('Course code has no finish.');
   return { id: `c-${Date.now().toString(36)}`, name: decodeURIComponent(m[2]).slice(0, 30) || 'Shared course', blurb: 'Custom course.', tiles, extended: m[1] === 'x', ...parsePoints(m[4]) };
 }
-// Points part: 23sM (sprint, major pile on square 23), 40mm (mountain, minor), 31R (refresh token), none (no points).
+// Points part: 23sM (sprint, major pile on square 23), 40mm (mountain, minor), 40mM[10-6-2] (own values), 31R (refresh token), none (no points).
 function parsePoints(str) {
   const out = {}, points = [];
   for (const x of (str || '').split(',').filter(Boolean)) {
     let k;
     if (x === 'none') { out.noPoints = true; continue; }
     if ((k = x.match(/^(\d+)R$/))) { out.refreshAt = +k[1]; continue; }
-    k = x.match(/^(\d+)([sm])([Mm])$/);
+    k = x.match(/^(\d+)([sm])([Mm])(?:\[(\d{1,2}(?:-\d{1,2}){0,4})\])?$/);
     if (!k) throw new Error('Course code is damaged.');
-    points.push({ pos: +k[1], side: k[2] === 's' ? 'sprint' : 'mountain', size: k[3] === 'M' ? 'major' : 'minor' });
+    const pts = k[4] ? k[4].split('-').map(Number) : null;
+    points.push({ pos: +k[1], side: k[2] === 's' ? 'sprint' : 'mountain', size: k[3] === 'M' ? 'major' : 'minor', ...(validPts(pts) ? { pts } : {}) });
   }
   if (points.length) out.points = points;
   return out;
@@ -1505,7 +1511,7 @@ export function splitTable(g, split, teamId) {
 // ---------- Tours (multi-stage races) ----------
 // Sprint and mountain points: major pile (5/3/1) and minor pile (2/1), placed from the course profile.
 export function tourTokens(track) {
-  if (track.points?.length) return track.points.map((p) => ({ pos: p.pos, side: p.side, size: p.size, left: p.size === 'major' ? [5, 3, 1] : [2, 1] }));
+  if (track.points?.length) return track.points.map((p) => ({ pos: p.pos, side: p.side, size: p.size, left: pilePoints(p) }));
   const sq = track.squares;
   let best = null;
   for (let i = START_ZONE; i < sq.length; i++) {
