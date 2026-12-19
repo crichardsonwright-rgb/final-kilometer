@@ -1,6 +1,7 @@
 import * as E from './engine.js';
 import { ART } from './art.js';
 import { routeMap, bestRotation, elevationStrip, cyclist, PAL } from './route.js';
+import * as N from './net.js';
 
 const SAVE_KEY = 'fk_game_v1';
 const SETUP_KEY = 'fk_setup_v1';
@@ -82,10 +83,15 @@ let ui = { screen: 'home' };
 
 const TOUR_KEY = 'fk_tour_v1';
 let tour = null;
-function saveTour() { try { if (tour) localStorage.setItem(TOUR_KEY, JSON.stringify(tour)); } catch {} }
+function saveTour() { if (guestNet()) return; try { if (tour) localStorage.setItem(TOUR_KEY, JSON.stringify(tour)); } catch {} }
 function loadTour() { try { return JSON.parse(localStorage.getItem(TOUR_KEY)); } catch { return null; } }
 function clearTour() { try { localStorage.removeItem(TOUR_KEY); } catch {} }
-function save() { try { if (g) localStorage.setItem(SAVE_KEY, JSON.stringify(g)); } catch {} }
+// On the second phone the race is a copy sent by the host, so it is never saved there.
+function save(show = null) {
+  if (guestNet()) return;
+  try { if (g) localStorage.setItem(SAVE_KEY, JSON.stringify(g)); } catch {}
+  if (hostNet()) netPush(show);
+}
 function load() { try { return JSON.parse(localStorage.getItem(SAVE_KEY)); } catch { return null; } }
 function loadSetup() {
   try { const s = JSON.parse(localStorage.getItem(SETUP_KEY)); if (s) return s; } catch {}
@@ -275,27 +281,335 @@ function openMenu() {
   m.innerHTML = `<div class="sheet">
     ${tour ? '<button class="btn secondary" data-a="tour">Tour standings</button>' : ''}
     <button class="btn secondary" data-a="rules">How to play</button>
-    ${g ? '<button class="btn secondary" data-a="home">Pause and go to main menu</button>' : ''}
-    ${g ? `<button class="btn secondary" data-a="quit" style="color:#b71c1c">Abandon this ${tour ? 'tour' : 'race'}</button>` : ''}
+    ${netGame() || net.link ? '<button class="btn secondary" data-a="link">Phone link</button>' : ''}
+    ${g ? `<button class="btn secondary" data-a="home">${guestNet() ? 'Leave the race (the host keeps it)' : 'Pause and go to main menu'}</button>` : ''}
+    ${g && !guestNet() ? `<button class="btn secondary" data-a="quit" style="color:#b71c1c">Abandon this ${tour ? 'tour' : 'race'}</button>` : ''}
     <button class="btn" data-a="close">Close</button></div>`;
   m.addEventListener('click', (e) => {
     const a = e.target.dataset?.a;
     if (e.target === m || a === 'close') m.remove();
     if (a === 'rules') { m.remove(); showRules(); }
     if (a === 'tour') { m.innerHTML = `<div class="sheet">${tourSheetHtml()}<button class="btn" data-a="close">Close</button></div>`; }
-    if (a === 'home') { m.remove(); save(); saveTour(); g = null; tour = null; go('home'); }
+    if (a === 'link') { m.remove(); go('link'); }
+    if (a === 'home') { m.remove(); save(); saveTour(); netLobby(); g = null; tour = null; go('home'); }
     if (a === 'quit') {
-      if (e.target.dataset.armed) { m.remove(); (() => { try { localStorage.removeItem(SAVE_KEY); } catch {} })(); clearTour(); g = null; tour = null; go('home'); }
+      if (e.target.dataset.armed) { m.remove(); (() => { try { localStorage.removeItem(SAVE_KEY); } catch {} })(); clearTour(); netLobby(); g = null; tour = null; go('home'); }
       else { e.target.dataset.armed = '1'; e.target.textContent = 'Tap again to abandon (cannot be undone)'; }
     }
   });
   document.body.appendChild(m);
 }
 
-// ---------------- Screens ----------------
-function go(screen, extra = {}) { ui = { screen, ...extra }; render(); window.scrollTo(0, 0); }
+// ---------------- Two phones ----------------
+// One phone (the host) sets up the race and runs it. The other phone (the guest) plays one team: it is sent a
+// copy of the race with everyone else's cards blanked out, and sends back what its player taps.
+// Card picks are made on both phones at the same time; the round is revealed once both have locked in.
+const net = { link: null, role: null, peer: null };
+const hostNet = () => !!(g && g.netGuest && net.role !== 'guest');
+const guestNet = () => !!(g && g.netGuest && net.role === 'guest');
+const netGame = () => hostNet() || guestNet();
+const netUp = () => !!net.link?.open;
+const mineTeam = (id) => (guestNet() ? id === g.netGuest : id !== g.netGuest);
+const netEnergyTeam = () => E.humanTeams(g).find((t) => mineTeam(t.id)) || E.humanTeams(g)[0];
+const NET_SCREENS = ['reveal', 'ttround', 'tourFinal', 'game'];
 
-function render() {
+// Called when a race starts on the host: Player 2 moves to the other phone if it's connected.
+function netAssign() {
+  if (net.role !== 'host' || !netUp()) return;
+  const hs = E.humanTeams(g);
+  if (hs.length !== 2) return;
+  g.netGuest = hs[1].id;
+}
+function netSetupNote(st) {
+  if (net.role !== 'host' || !netUp()) return '';
+  return st.players.length === 2
+    ? `<div class="box netnote">📱 <b>Two phones:</b> ${esc(st.players[1].name || 'Player 2')} plays on the other phone. ${esc(st.players[0].name || 'Player 1')} plays on this one.</div>`
+    : `<p class="warn">📱 Two-phone play needs exactly 2 players. With ${st.players.length}, this race is pass-and-play on this phone.</p>`;
+}
+
+// What the guest is allowed to know: its own cards, and only the number of everyone else's.
+function maskFor(guestTeam) {
+  const c = JSON.parse(JSON.stringify(g));
+  const hidden = (a) => (Array.isArray(a) ? a.map(() => '?') : a);
+  const secretPlay = c.phase === 'energy' || c.phase === 'reveal';
+  for (const r of Object.values(c.riders)) {
+    if (r.team === guestTeam) continue;
+    r.deck = hidden(r.deck); r.recycle = hidden(r.recycle); r.hand = hidden(r.hand); r.discard = hidden(r.discard);
+    if (secretPlay && r.played != null) r.played = '?';
+  }
+  for (const t of c.teams) { if (t.deck) t.deck = hidden(t.deck); if (t.discard) t.discard = hidden(t.discard); }
+  if (c.ttLast && c.ttLast.team !== guestTeam) delete c.ttLast;
+  return c;
+}
+function recordStage() {
+  g.summary = E.finishStage(tour, g);
+  g.recorded = true;
+}
+function netPush(show = null) {
+  if (!hostNet() || !netUp()) return;
+  if (g.tourMode && g.phase === 'over' && !g.recorded && tour) { recordStage(); try { localStorage.setItem(SAVE_KEY, JSON.stringify(g)); } catch {} saveTour(); }
+  const tr = tour ? { ...tour, carry: undefined } : null;
+  net.link.send({ t: 'state', g: maskFor(g.netGuest), tour: tr, show, host: E.humanTeams(g).find((t) => t.id !== g.netGuest)?.name });
+}
+// The host has left the race (paused, finished or abandoned it).
+function netLobby() { if (net.role === 'host' && netUp()) net.link.send({ t: 'lobby' }); }
+
+// What this phone should show while it's the other player's move. Null when it's this phone's turn.
+function netWaitFor() {
+  const name = (id) => esc(E.team(g, id)?.name || 'The other player');
+  const others = E.humanTeams(g).filter((t) => !mineTeam(t.id));
+  if (g.phase === 'place') return mineTeam(g.placeQueue[0]) ? null : `${name(g.placeQueue[0])} is placing a rider on the start grid.`;
+  if (g.phase === 'energy') {
+    if (g.tt) { const t = E.humanTeams(g)[g.energyIdx]; return t && !mineTeam(t.id) ? `${name(t.id)} is riding this round of the time trial.` : null; }
+    const me = netEnergyTeam();
+    if (E.activeRiders(g, me).length && !g.netLocked?.[me.id]) return null;
+    const waiting = others.filter((t) => E.activeRiders(g, t).length && !g.netLocked?.[t.id]);
+    return waiting.length ? `Your cards are locked in. Waiting for ${waiting.map((t) => name(t.id)).join(' and ')} to choose.` : 'Revealing…';
+  }
+  if (g.phase === 'refresh') { const t = E.humanTeams(g)[g.refreshIdx]; return t && !mineTeam(t.id) ? `${name(t.id)} is taking back cards at the refresh point.` : null; }
+  if (g.phase === 'reveal' && guestNet()) return g.tt ? 'Everyone has ridden. Waiting for the host to finish the round.' : 'Revealing…';
+  return null;
+}
+function renderWait(msg) {
+  if (g.tt) ttOnly = netEnergyTeam().id;
+  const lost = !netUp();
+  const body = `<div class="ptitle">${lost ? 'Not connected' : 'Over to the other phone'}</div>
+    <p class="netwait">${lost ? '' : '<span class="spin" aria-hidden="true"></span>'}${msg}</p>
+    ${lost ? `<p class="hint">${guestNet() ? 'The link to the host has dropped.' : 'The other phone is not connected.'}</p>
+      <button class="btn" id="relink">Reconnect</button>
+      ${hostNet() ? '<button class="btn secondary" id="solo">Finish the race on this phone</button>' : ''}` : ''}`;
+  app.innerHTML = stage(header(g.track.name, g.phase === 'place' ? 'START GRID' : `ROUND ${g.round}`), body);
+  bindMenu();
+  const draw = () => drawBoard({});
+  bindStage(draw);
+  draw();
+  const rl = document.getElementById('relink');
+  if (rl) rl.onclick = () => go('link');
+  const so = document.getElementById('solo');
+  if (so) so.onclick = () => { delete g.netGuest; delete g.netLocked; if (tour) delete tour.netGuest; save(); ui.handOpen = false; render(); };
+}
+
+// A move by either player, applied on the host. Moves from the guest are checked before they count.
+function act(cmd, a) {
+  if (guestNet()) {
+    if (!netUp() || !net.link.send({ t: 'cmd', cmd, a })) { render(); return; }
+    return;
+  }
+  const team = E.humanTeams(g).find((t) => t.id !== g.netGuest)?.id;
+  const shown = hostApply(team, cmd, a);
+  if (shown) go(shown.screen, shown.extra); else render();
+}
+function hostApply(teamId, cmd, a) {
+  if (!g || !teamId || !a || typeof a !== 'object') return null;
+  const r = typeof a.rider === 'string' && Object.hasOwn(g.riders, a.rider) ? g.riders[a.rider] : null;
+  const own = !!r && r.team === teamId && !r.done;
+  const t = E.team(g, teamId);
+  let hostShow = null;
+  let guestShow = null;
+  const myTurn = () => (g.tt ? E.humanTeams(g)[g.energyIdx]?.id === teamId : !g.netLocked?.[teamId]);
+  try {
+    if (cmd === 'place') {
+      if (g.phase !== 'place' || g.placeQueue[0] !== teamId || !own || !E.validStartSquares(g).includes(a.pos)) return null;
+      E.placeHuman(g, r.id, a.pos);
+    } else if (cmd === 'draw') {
+      if (g.phase !== 'energy' || !own || !myTurn()) return null;
+      if (E.activeRiders(g, t).some((x) => x.hand && x.id !== r.id)) return null; // one hand at a time
+      E.drawHand(g, r.id);
+    } else if (cmd === 'choose') {
+      if (g.phase !== 'energy' || !own || !myTurn() || !r.hand || !Number.isInteger(a.idx) || a.idx < 0 || a.idx >= r.hand.length) return null;
+      E.chooseCard(g, r.id, a.idx);
+    } else if (cmd === 'lock') {
+      if (g.phase !== 'energy' || !myTurn() || E.activeRiders(g, t).some((x) => x.played == null)) return null;
+      if (g.tt) {
+        E.finishEnergy(g);
+        g.splitSeen[teamId] = g.splits.length;
+        const L = g.ttLast;
+        const sh = { screen: 'reveal', extra: { ev: L.ev, before: L.before, round: L.round, ttTeam: L.team } };
+        if (teamId === g.netGuest) guestShow = sh; else hostShow = sh;
+      } else {
+        (g.netLocked ||= {})[teamId] = true;
+        const open = E.humanTeams(g).filter((h) => E.activeRiders(g, h).length && !g.netLocked[h.id]);
+        if (!open.length) {
+          while (g.phase === 'energy') E.finishEnergy(g);
+          g.netLocked = {};
+          const before = Object.fromEntries(E.onTrack(g).map((x) => [x.id, { pos: x.pos, lane: x.lane, crashed: x.crashed }]));
+          const round = g.round;
+          const ev = E.resolveRound(g);
+          hostShow = guestShow = { screen: 'reveal', extra: { ev, before, round } };
+        }
+      }
+    } else if (cmd === 'refresh') {
+      if (g.phase !== 'refresh' || E.humanTeams(g)[g.refreshIdx]?.id !== teamId || !a.picks || typeof a.picks !== 'object') return null;
+      const picks = {};
+      for (const id of t.riders) {
+        const used = g.riders[id].used || [];
+        const raw = Array.isArray(a.picks[id]) ? a.picks[id] : [];
+        picks[id] = [...new Set(raw.filter((i) => Number.isInteger(i) && i >= 0 && i < used.length))];
+      }
+      E.applyRefresh(g, picks);
+    } else return null;
+  } catch { return null; }
+  try { localStorage.setItem(SAVE_KEY, JSON.stringify(g)); } catch {}
+  netPush(guestShow);
+  return hostShow;
+}
+
+// Redraw only when something this phone shows has changed, so a hand being looked at isn't reset.
+function viewKey() {
+  if (!g) return 'none';
+  const mine = Object.values(g.riders).filter((r) => mineTeam(r.team)).map((r) => [r.id, r.hand, r.played, r.pos, r.lane]);
+  return JSON.stringify([g.phase, g.round, g.energyIdx, g.refreshIdx, g.placeQueue?.length, g.netLocked, g.recorded, g.netGuest, tour?.idx, mine]);
+}
+function netOnMessage(m) {
+  if (net.role === 'host') {
+    if (m.t === 'hello') {
+      if (hostNet()) netPush(null); else net.link.send({ t: 'lobby' });
+      if (ui.screen === 'link') render();
+    } else if (m.t === 'cmd' && hostNet() && typeof m.cmd === 'string') {
+      const k = viewKey();
+      const shown = hostApply(g.netGuest, m.cmd, m.a || {});
+      if (shown) go(shown.screen, shown.extra);
+      else if (ui.screen === 'game' && viewKey() !== k) render();
+    }
+    return;
+  }
+  // Guest
+  if (m.t === 'state' && m.g && typeof m.g === 'object' && m.g.riders && m.g.track) {
+    const k = viewKey();
+    g = m.g;
+    tour = m.tour || null;
+    net.peer = typeof m.host === 'string' ? m.host : net.peer;
+    const sh = m.show && NET_SCREENS.includes(m.show.screen) ? m.show : null;
+    if (sh) { ui.anim = null; go(sh.screen, sh.extra || {}); return; }
+    if (ui.screen === 'link') { go('game'); return; }
+    if (ui.screen === 'game' && viewKey() !== k) render();
+  } else if (m.t === 'lobby') {
+    const had = !!g;
+    g = null; tour = null;
+    if (ui.screen === 'link' || (had && ['game', 'reveal', 'ttround'].includes(ui.screen))) go('link', { note: had ? 'The host has left the race.' : '' });
+  }
+}
+function netStart(role) {
+  if (net.link) net.link.close(true);
+  net.role = role;
+  net.link = new N.Link(role);
+  net.link.onmessage = netOnMessage;
+  net.link.onstatus = (s) => {
+    if (s === 'open') {
+      stopScan();
+      N.closeCamera();
+      if (net.role === 'guest') net.link.send({ t: 'hello' });
+      else if (hostNet()) { netPush(null); if (ui.screen === 'link') { go('game'); return; } }
+    }
+    if (ui.screen === 'link' || (ui.screen === 'game' && netGame())) render(); else netAfterRender();
+  };
+  return net.link;
+}
+function netStop() {
+  netLobby();
+  if (net.link) net.link.close(true);
+  N.closeCamera();
+  net.link = null;
+  if (net.role === 'guest') { g = null; tour = null; }
+  net.role = null;
+}
+
+// A strip across the top when a two-phone race has lost its link, and the screen kept awake while racing.
+function netAfterRender() {
+  const lost = netGame() && !netUp() && ui.screen !== 'link';
+  let bar = document.getElementById('netbar');
+  if (lost && !bar) {
+    bar = document.createElement('button');
+    bar.id = 'netbar';
+    bar.className = 'netbar';
+    bar.textContent = '📱 The other phone is not connected. Tap to reconnect.';
+    bar.onclick = () => go('link');
+    document.body.appendChild(bar);
+  } else if (!lost && bar) bar.remove();
+  N.keepAwake(netGame() && netUp());
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') N.keepAwake(netGame() && netUp()); });
+
+function renderLink() {
+  const L = net.link;
+  const open = netUp();
+  const step = ui.linkStep || 'start';
+  const err = ui.linkErr ? `<p class="warn">${esc(ui.linkErr)}</p>` : '';
+  const tip = `<div class="box"><b>Both phones need to be on the same Wi-Fi.</b> No Wi-Fi? Turn on the hotspot on one phone and join it from the other. The game sends its moves straight between the phones, so no mobile data is used.</div>`;
+  const pasteBox = `<details class="paste"><summary>Type or paste a code instead</summary><textarea id="pasteIn" rows="3" placeholder="FKL1|…"></textarea><button class="btn secondary" id="pasteGo">Use this code</button></details>`;
+  let body = '';
+  if (open) {
+    const humans = g ? E.humanTeams(g) : [];
+    body = `<div class="netok">✓ Connected to the other phone</div>
+      ${ui.note ? `<p class="hint">${esc(ui.note)}</p>` : ''}
+      ${net.role === 'host'
+        ? `${hostNet() ? '<button class="btn" id="toRace">Back to the race</button>'
+            : g && humans.length === 2 ? `<button class="btn" id="moveP2">Play this race on two phones</button><p class="hint">${esc(humans[1].name)} moves to the other phone.</p>` : ''}
+           <button class="btn ${hostNet() || (g && humans.length === 2) ? 'secondary' : ''}" id="setUp">Set up a new race</button>
+           <p class="hint">Set the race up with 2 players. Player 2 plays on the other phone.</p>`
+        : guestNet() ? '<button class="btn" id="toRace">Back to the race</button>'
+          : `<p class="netwait"><span class="spin" aria-hidden="true"></span>Waiting for ${esc(net.peer || 'the host')} to start the race…</p>`}
+      <button class="btn secondary" id="unlink">Disconnect</button>`;
+  } else if (step === 'hostCode' || step === 'guestCode') {
+    const host = step === 'hostCode';
+    body = `<div class="ptitle">${host ? 'Step 1 of 2' : 'Step 2 of 2'}</div>
+      <p>${host ? 'On the other phone, open the game, tap <b>Two phones</b>, then <b>Join</b>, and scan this code.' : 'Now let the host scan this code with their phone.'}</p>
+      <div class="qrbox">${N.qrSvg(ui.code, 260)}</div>
+      ${host ? '<button class="btn" id="scanReply">Next: scan their code</button>' : '<p class="netwait"><span class="spin" aria-hidden="true"></span>Waiting for the host to scan…</p>'}
+      <details class="paste"><summary>Show the code as text</summary><textarea readonly rows="3" id="codeOut">${esc(ui.code)}</textarea></details>
+      ${err}<button class="btn secondary" id="cancel">Start again</button>`;
+  } else if (step === 'hostScan' || step === 'guestScan') {
+    body = `<div class="ptitle">${step === 'hostScan' ? 'Step 2 of 2' : 'Step 1 of 2'}</div>
+      <p>${step === 'hostScan' ? 'Scan the code now showing on the other phone.' : "Scan the code on the host's phone."}</p>
+      ${N.canScan() ? '<video id="cam" class="cam" playsinline muted></video>' : '<p class="hint">This browser can\'t read QR codes with the camera. Copy the code across as text below.</p>'}
+      ${ui.linkBusy ? '<p class="netwait"><span class="spin" aria-hidden="true"></span>Connecting…</p>' : ''}
+      ${err}${pasteBox}<button class="btn secondary" id="cancel">Back</button>`;
+  } else {
+    body = `<p>Each player picks their cards on their own phone, at the same time. One phone sets up and runs the race; the other joins it.</p>
+      ${tip}${ui.note ? `<p class="hint">${esc(ui.note)}</p>` : ''}${err}
+      <button class="btn" id="beHost">Host: I'll set up the race</button>
+      <button class="btn secondary" id="beGuest">Join: scan the host's code</button>`;
+  }
+  app.innerHTML = `${backHeader('Two phones')}<div class="wiz netlink">${body}</div>`;
+  bindMenu();
+  document.getElementById('backBtn').onclick = () => { stopScan(); go(guestNet() || hostNet() ? 'game' : 'home'); };
+  const on = (id, fn) => { const el = document.getElementById(id); if (el) el.onclick = fn; };
+  const fail = (e) => { ui.linkBusy = false; ui.linkErr = e?.message || String(e); render(); };
+  on('beHost', async () => {
+    const L2 = netStart('host');
+    ui.linkErr = '';
+    try { await N.openCamera(); } catch {}
+    try { ui.code = await L2.makeOffer(); ui.linkStep = 'hostCode'; render(); } catch (e) { fail(e); }
+  });
+  on('beGuest', () => { netStart('guest'); ui.linkErr = ''; ui.linkStep = 'guestScan'; render(); });
+  on('scanReply', () => { ui.linkErr = ''; ui.linkStep = 'hostScan'; render(); });
+  on('cancel', () => { stopScan(); if (net.link) net.link.close(true); N.closeCamera(); ui.linkStep = 'start'; ui.linkErr = ''; render(); });
+  on('unlink', () => { netStop(); go('home'); });
+  on('toRace', () => go('game'));
+  on('setUp', () => go('setup', { setup: loadSetup(), step: 0 }));
+  on('moveP2', () => { g.netGuest = E.humanTeams(g)[1].id; if (tour) tour.netGuest = g.netGuest; g.netLocked = {}; ui.handOpen = false; save(); go('game'); });
+  const useCode = async (code) => {
+    stopScan();
+    ui.linkBusy = true; ui.linkErr = ''; render();
+    try {
+      if (step === 'guestScan') { ui.code = await net.link.acceptOffer(code); ui.linkBusy = false; ui.linkStep = 'guestCode'; render(); } else { await net.link.acceptAnswer(code); setTimeout(() => { if (!netUp() && ui.screen === 'link' && ui.linkStep === 'hostScan') fail(new Error("Couldn't reach the other phone. Check both phones are on the same Wi-Fi or hotspot, then start again.")); }, 12000); }
+    } catch (e) { fail(e); }
+  };
+  on('pasteGo', () => useCode(document.getElementById('pasteIn').value));
+  const cam = document.getElementById('cam');
+  if (cam && !ui.linkBusy) {
+    const sc = N.scanInto(cam);
+    ui.scan = sc;
+    sc.promise.then((code) => { if (code && ui.scan === sc) useCode(code); }).catch((e) => { if (ui.scan === sc) { ui.linkErr = `Camera: ${e.message || e}. You can copy the code across as text instead.`; ui.scan = null; document.getElementById('cam')?.remove(); const w = app.querySelector('.netlink'); if (w && !w.querySelector('.warn')) w.insertAdjacentHTML('afterbegin', `<p class="warn">${esc(ui.linkErr)}</p>`); } });
+  }
+}
+function stopScan() { if (ui.scan) { ui.scan.stop(); ui.scan = null; } }
+
+// ---------------- Screens ----------------
+function go(screen, extra = {}) { if (ui.scan) stopScan(); ui = { screen, ...extra }; render(); window.scrollTo(0, 0); }
+
+function render() { renderScreen(); netAfterRender(); }
+function renderScreen() {
   const s = ui.screen;
   ttOnly = null;
   if (s === 'home') return renderHome();
@@ -305,13 +619,15 @@ function render() {
   if (s === 'courses') return renderCourses();
   if (s === 'editor') return renderEditor();
   if (s === 'tourFinal') return renderTourFinal();
+  if (s === 'link') return renderLink();
   if (!g) return go('home');
-  if (g.phase === 'place') return renderPlace();
   if (s === 'reveal') return renderReveal();
   if (s === 'ttround') return renderTTRound();
+  if (netGame()) { const w = netWaitFor(); if (w) return renderWait(w); }
+  if (g.phase === 'place') return renderPlace();
   if (g.phase === 'over') return g.tourMode ? renderStageResults() : renderResults();
-  if (g.phase === 'energy') return ui.handOpen ? renderEnergy() : renderHandoff();
-  if (g.phase === 'refresh') return ui.handOpen ? renderRefresh() : renderHandoff(true);
+  if (g.phase === 'energy') return ui.handOpen || netGame() ? renderEnergy() : renderHandoff();
+  if (g.phase === 'refresh') return ui.handOpen || netGame() ? renderRefresh() : renderHandoff(true);
   if (g.phase === 'reveal') return renderReadyToReveal();
 }
 
@@ -334,10 +650,12 @@ function renderHome() {
     <div class="homehero">${HERO()}</div>
     ${live ? `<button class="door cont" id="cont"><span><small>CONTINUE</small><b>${tr ? `Grand Tour · stage ${tr.idx + 1} of ${tr.opts.stages.length}` : 'Your race'}</b><small>Round ${saved.round || 1} · ${esc(saved.track.name)}</small></span><i>›</i></button>` : ''}
     <button class="door ${live ? '' : 'main'}" id="new"><span><b>New race</b><small>A single race or a Grand Tour</small></span><i>›</i></button>
+    <button class="door" id="two"><span><b>Two phones</b><small>${net.link?.open ? 'Connected to the other phone' : 'Each player picks cards on their own phone'}</small></span><i>›</i></button>
     <button class="door" id="work"><span><b>Course workshop</b><small>Build, generate and share courses</small></span><i>›</i></button>
     <div class="row homelinks"><button class="btn secondary" id="rules">How to play</button><button class="btn secondary" id="settings">Settings</button></div></div>`;
   document.getElementById('new').onclick = () => go('setup', { setup: loadSetup(), step: 0 });
   document.getElementById('work').onclick = () => go('courses', { setup: loadSetup() });
+  document.getElementById('two').onclick = () => go('link');
   document.getElementById('rules').onclick = showRules;
   document.getElementById('settings').onclick = () => go('settings');
   const c = document.getElementById('cont');
@@ -437,7 +755,7 @@ function renderSetup() {
   const body = { type: stepType, riders: stepRiders, course: stepCourse, progress: stepProgress, stages: stepStages, scores: stepScores, decks: stepDecks, options: stepOptions, summary }[key](st);
   const nextLabel = last ? (st.mode === 'tour' ? 'Start the tour' : st.mode === 'real' ? `Start stage ${realState(st).played + 1}` : 'Go to the start line') : 'Next';
   app.innerHTML = `${backHeader(stepTitle(st, key), i ? `STEP ${i + 1} OF ${steps.length}` : '')}
-    <div class="wiz wiz-${key}">${body}</div>
+    <div class="wiz wiz-${key}">${body}${last ? netSetupNote(st) : ''}</div>
     ${key === 'type' ? '' : `<div class="wizfoot">${key === 'stages' ? '<div id="tourBar"></div>' : ''}<div class="row"><button class="btn secondary" id="wBack">Back</button><button class="btn" id="wNext">${nextLabel}</button></div></div>`}`;
   bindMenu();
   const back = () => { saveSetup(st); if (i === 0) go('home'); else go('setup', { setup: st, step: i - 1 }); };
@@ -846,6 +1164,7 @@ function startRace(st) {
     if (tourPickProblems(st, gtStages(st)).length) { renderSetup(); return; }
     tour = buildRealTour(st);
     g = E.startStage(tour);
+    netAssign();
     saveTour();
   } else if (st.mode === 'tour') {
     const list = gtStages(st);
@@ -855,12 +1174,14 @@ function startRace(st) {
     const rest = n > 7 || (n === 7 && st.tourRest);
     tour = E.newTour({ players: st.players, peloton: st.peloton, powerhouse: st.powerhouse, weather: st.weather, startFatigue: st.startFatigue, stages, restAfter: rest ? [E.restDayAfter(n)] : [], scoring: E.cleanScoring(st.scoring), startOrder: st.startOrder === 'gc' ? 'gc' : 'tp' });
     g = E.startStage(tour);
+    netAssign();
     saveTour();
   } else {
     tour = null;
     clearTour();
     const course = chosenCourse(st) || packCourses()[0] || myCourses()[0];
     g = E.newGame(course ? { ...st, course } : st);
+    netAssign();
   }
   save();
   go('game');
@@ -950,7 +1271,7 @@ function renderPlace() {
   const draw = () => drawBoard({
     highlight: E.validStartSquares(g),
     focusPos: 0,
-    onSquare: (pos) => { E.placeHuman(g, ui.placeRider, pos); ui.placeRider = null; save(); render(); },
+    onSquare: (pos) => { if (netGame()) { const rider = ui.placeRider; ui.placeRider = null; act('place', { rider, pos }); return; } E.placeHuman(g, ui.placeRider, pos); ui.placeRider = null; save(); render(); },
   });
   bindStage(draw);
   app.querySelectorAll('[data-r]').forEach((el) => el.addEventListener('click', () => { ui.placeRider = el.dataset.r; renderPlace(); }));
@@ -1006,7 +1327,7 @@ function artFor(r, card) {
 const ecard = (c, attrs = '', sel = false, small = false, art = null) => { const pw = E.cardPowers(c); return `<button class="ecard ${c === 'F' ? 'f' : ''} ${pw.length ? 'pw' : ''} ${sel ? 'sel' : ''} ${small ? 'sm' : ''} ${art ? 'art' : ''}" ${art ? `style="background-image:url('${art}')"` : ''} ${attrs} ${pw.length ? `title="${esc(pw.map((p) => E.POWERS[p].label).join('. '))}"` : ''}><span>${E.cardValue(c)}</span>${c === 'F' ? '<small>tired</small>' : pw.length ? `<small>${powerTags(c)}</small>` : ''}</button>`; };
 
 function renderEnergy() {
-  const t = E.humanTeams(g)[g.energyIdx];
+  const t = netGame() && !g.tt ? netEnergyTeam() : E.humanTeams(g)[g.energyIdx];
   const rs = E.activeRiders(g, t);
   const pending = rs.find((r) => r.hand);
   if (pending) ui.activeRider = pending.id;
@@ -1018,7 +1339,7 @@ function renderEnergy() {
   if (bothDone) {
     body = `<div class="ptitle">Cards chosen</div>
       <div class="hand">${rs.map((r) => `<div class="cardcap">${ecard(r.played, 'disabled', false, false, artFor(r, r.played))}<small>${RIDER_NAME[r.type]}</small></div>`).join('')}</div>
-      <button class="btn" id="done">Lock in and hide</button>`;
+      <button class="btn" id="done">${netGame() ? 'Lock in' : 'Lock in and hide'}</button>`;
   } else if (!active || active.played != null) {
     body = `<div class="ptitle">Choose a rider to draw for</div>
       <div class="riderpick">${rs.map((r) => `<button class="ridercard ${r.played != null ? 'done' : ''}" data-rider="${r.id}" ${r.played != null ? 'disabled' : ''}>
@@ -1051,13 +1372,15 @@ function renderEnergy() {
   draw();
   app.querySelectorAll('[data-rider]').forEach((el) => el.addEventListener('click', () => {
     ui.activeRider = el.dataset.rider; ui.sel = null;
+    if (netGame()) { act('draw', { rider: ui.activeRider }); return; }
     E.drawHand(g, ui.activeRider); save(); render();
   }));
   app.querySelectorAll('[data-card]').forEach((el) => el.addEventListener('click', () => { ui.sel = +el.dataset.card; render(); }));
   const keep = document.getElementById('keep');
-  if (keep) keep.onclick = () => { E.chooseCard(g, active.id, ui.sel); ui.sel = null; ui.activeRider = null; save(); render(); };
+  if (keep) keep.onclick = () => { if (netGame()) { const idx = ui.sel; ui.sel = null; ui.activeRider = null; act('choose', { rider: active.id, idx }); return; } E.chooseCard(g, active.id, ui.sel); ui.sel = null; ui.activeRider = null; save(); render(); };
   const done = document.getElementById('done');
   if (done) done.onclick = () => {
+    if (netGame()) { act('lock', {}); return; }
     E.finishEnergy(g);
     if (g.tt) { g.splitSeen[t.id] = g.splits.length; save(); const L = g.ttLast; go('reveal', { ev: L.ev, before: L.before, round: L.round, ttTeam: L.team }); return; }
     save(); ui.handOpen = false; render();
@@ -1125,7 +1448,7 @@ function renderRefresh() {
     else { document.getElementById('rfErr').textContent = 'That would go over the limit. Untick a card first.'; return; }
     renderRefresh();
   }));
-  document.getElementById('rfDone').onclick = () => { E.applyRefresh(g, ui.picks); ui.picks = null; ui.handOpen = false; save(); render(); };
+  document.getElementById('rfDone').onclick = () => { if (netGame()) { const picks = ui.picks; ui.picks = null; act('refresh', { picks }); return; } E.applyRefresh(g, ui.picks); ui.picks = null; ui.handOpen = false; save(); render(); };
 }
 
 function renderReadyToReveal() {
@@ -1147,7 +1470,7 @@ function renderReadyToReveal() {
     const draw = () => drawBoard({});
     bindStage(draw);
     draw();
-    document.getElementById('rev').onclick = () => { const round = g.round; const ev = E.resolveRound(g); save(); go('ttround', { ev, round }); };
+    document.getElementById('rev').onclick = () => { const round = g.round; const ev = E.resolveRound(g); save({ screen: 'ttround', extra: { ev, round } }); go('ttround', { ev, round }); };
     return;
   }
   const body = `<div class="ptitle">All cards are in</div><p class="hint">Put the phone where everyone can see it.</p>
@@ -1161,7 +1484,7 @@ function renderReadyToReveal() {
     const before = Object.fromEntries(E.onTrack(g).map((r) => [r.id, { pos: r.pos, lane: r.lane, crashed: r.crashed }]));
     const round = g.round;
     const ev = E.resolveRound(g);
-    save();
+    save({ screen: 'reveal', extra: { ev, before, round } });
     go('reveal', { ev, before, round });
   };
 }
@@ -1276,13 +1599,14 @@ function renderResults() {
     <div class="winsub">${RIDER_NAME[ranked[0].type].toUpperCase()} · ROUND ${ranked[0].finRound ?? g.round}</div>
     <div class="podium">${podium}</div>
     <ol class="results">${ranked.map((r) => `<li>${tokenHtml(r)}${esc(riderLabel(r))} <small class="hint">${g.timed ? E.formatTime(r.stageTime) : resultNote(r, fin)}</small></li>`).join('')}</ol>
-    <button class="btn" id="again">Rematch</button>
+    ${guestNet() ? '<p class="hint">The host can start a rematch.</p>' : '<button class="btn" id="again">Rematch</button>'}
     <button class="btn secondary" id="home">Main menu</button>
     ${boardHtml({ maxH: '46vh' })}`;
   bindMenu();
   drawBoard({ focusPos: fin });
-  document.getElementById('again').onclick = () => { g = E.newGame(g.opts); save(); go('game'); };
-  document.getElementById('home').onclick = () => { (() => { try { localStorage.removeItem(SAVE_KEY); } catch {} })(); g = null; go('home'); };
+  const again = document.getElementById('again');
+  if (again) again.onclick = () => { const was = g.netGuest; g = E.newGame(g.opts); if (was) g.netGuest = was; save(); go('game'); };
+  document.getElementById('home').onclick = () => { if (!guestNet()) { (() => { try { localStorage.removeItem(SAVE_KEY); } catch {} })(); netLobby(); } g = null; go('home'); };
 }
 
 // ---------------- Tour score sheets ----------------
@@ -1313,8 +1637,8 @@ function tourSheetHtml() {
 function renderStageResults() {
   if (!tour) tour = loadTour();
   if (!g.recorded) {
-    g.summary = E.finishStage(tour, g);
-    g.recorded = true;
+    if (guestNet()) return renderWait('Adding up the stage results…');
+    recordStage();
     save(); saveTour();
   }
   const sm = g.summary;
@@ -1330,12 +1654,15 @@ function renderStageResults() {
     <tbody>${sm.rows.map((r) => `<tr><td>${r.place}</td><td>${rName(r.id)} ${jerseyIcon(tour.jerseys[r.id])}</td><td class="num">${r.place === 1 ? E.formatTime(r.time) : `+${E.formatTime(r.time - lead)}`}</td><td class="num">${r.podium || '·'}</td><td class="num">${r.sprint || '·'}</td><td class="num">${r.mountain || '·'}</td></tr>`).join('')}</tbody></table>
     ${sm.rest ? `<div class="box"><b>Rest day.</b> ${sm.rest.leaders.map((id) => rName(id)).join(', ')} earn 1 tour point each for leading a classification. Every other rider sheds extra fatigue.</div>` : ''}
     <div class="box">${Object.entries(tour.jerseys).map(([id, j]) => `<div>${jerseyIcon(j)} ${JERSEY_NAME[j]}: ${rName(id)}</div>`).join('') || 'No jerseys yet.'}</div>
-    <button class="btn" id="nextStage">${tour.done ? 'Final tour results' : `Start stage ${tour.idx + 1} of ${tour.opts.stages.length}`}</button>
+    ${guestNet() ? `<p class="hint">${tour.done ? 'The host will open the final tour results.' : `The host will start stage ${tour.idx + 1} of ${tour.opts.stages.length}.`}</p>` : `<button class="btn" id="nextStage">${tour.done ? 'Final tour results' : `Start stage ${tour.idx + 1} of ${tour.opts.stages.length}`}</button>`}
     <div class="sheetwrap">${tourSheetHtml()}</div>`;
   bindMenu();
-  document.getElementById('nextStage').onclick = () => {
-    if (tour.done) { go('tourFinal'); return; }
+  const ns = document.getElementById('nextStage');
+  if (ns) ns.onclick = () => {
+    if (tour.done) { if (hostNet()) netPush({ screen: 'tourFinal' }); go('tourFinal'); return; }
+    const was = g.netGuest;
     g = E.startStage(tour);
+    if (was) g.netGuest = was;
     save(); saveTour();
     go('game');
   };
@@ -1356,8 +1683,9 @@ function renderTourFinal() {
     <button class="btn secondary" id="home">Main menu</button>
     <div class="sheetwrap">${tourSheetHtml()}</div>`;
   bindMenu();
-  const end = () => { (() => { try { localStorage.removeItem(SAVE_KEY); } catch {} })(); clearTour(); g = null; tour = null; };
-  document.getElementById('newTour').onclick = () => { end(); const st = loadSetup(); st.mode = 'tour'; go('setup', { setup: st, step: 1 }); };
+  const guest = net.role === 'guest';
+  const end = () => { if (!guest) { (() => { try { localStorage.removeItem(SAVE_KEY); } catch {} })(); clearTour(); netLobby(); } g = null; tour = null; };
+  document.getElementById('newTour').onclick = () => { end(); if (guest) { go('link'); return; } const st = loadSetup(); st.mode = 'tour'; go('setup', { setup: st, step: 1 }); };
   document.getElementById('home').onclick = () => { end(); go('home'); };
 }
 
