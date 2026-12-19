@@ -1154,17 +1154,24 @@ export function resolveRound(g, rng = Math.random) {
     }
   }
   for (const r of Object.values(g.riders)) { r.played = null; r.ttMoved = false; }
-  for (const r of crossedNow) { r.done = true; r.finishPos = r.pos; r.pos = -100; r.lane = -1; }
-  // Finish check.
-  const crossed = g.tourMode || g.timed ? (onTrack(g).length ? [] : crossedNow) : onTrack(g).filter((r) => r.pos >= g.track.finish);
-  if ((g.tourMode || g.timed) && crossed.length) {
+  // Single races: riders over the line are placed in order (furthest past the line first within a round)
+  // and leave the road; the race goes on until everyone is home.
+  if (!g.tourMode && !g.timed) {
+    crossedNow = ranking({ riders: Object.fromEntries(onTrack(g).filter((r) => r.pos >= g.track.finish).map((r) => [r.id, r])) });
+    g.finishOrder ||= [];
+    const first = !g.finishOrder.length;
+    for (const r of crossedNow) {
+      g.finishOrder.push(r.id);
+      ev.push({ type: 'crossed', rider: r.id, place: g.finishOrder.length, past: r.pos - g.track.finish + 1 });
+    }
+    if (first && crossedNow.length) ev.push({ type: 'finish', winner: crossedNow[0].id });
+  }
+  for (const r of crossedNow) { r.done = true; r.finishPos = r.pos; r.finRound = g.round; r.pos = -100; r.lane = -1; }
+  // Finish check: over once every rider is across the line.
+  if (crossedNow.length && !onTrack(g).length) {
     g.phase = 'over';
     g.result = g.tt ? ttResult(g) : g.finishOrder.slice();
     ev.push({ type: 'stageEnd', winner: g.result[0] });
-  } else if (crossed.length) {
-    g.phase = 'over';
-    g.result = ranking(g).map((r) => r.id);
-    ev.push({ type: 'finish', winner: g.result[0] });
   } else {
     startRound(g);
     const rf = g.track.refresh;
@@ -1178,6 +1185,29 @@ export function resolveRound(g, rng = Math.random) {
   }
   g.events = ev;
   g.log.push({ round: g.round - (g.phase === 'over' ? 0 : 1), ev });
+  return ev;
+}
+
+// True when no human rider is still racing (bots are left to ride to the line).
+export function humansHome(g) {
+  return humanTeams(g).length > 0 && humanTeams(g).every((t) => activeRiders(g, t).length === 0);
+}
+
+// Once every human rider is home, ride the bots' remaining rounds straight to the end of the race.
+export function simulateRest(g, rng = Math.random) {
+  const ev = [];
+  for (let n = 0; n < 500 && g.phase !== 'over'; n++) {
+    while (g.phase === 'refresh') applyRefresh(g, {}, rng);
+    if (g.phase === 'energy') skipFinishedTeams(g);
+    if (g.phase !== 'reveal') break;
+    ev.push(...resolveRound(g, rng));
+  }
+  if (g.phase !== 'over') {
+    // Safety net: a bot that can never reach the line is placed by how far it got.
+    for (const r of ranking(g).filter((x) => !x.done)) { g.finishOrder.push(r.id); r.done = true; r.finishPos = r.pos; r.finRound = g.round; r.stageTime ??= ((r.minutes || 0) + 1) * 60; r.pos = -100; r.lane = -1; }
+    g.phase = 'over';
+    g.result = g.tt ? ttResult(g) : g.finishOrder.slice();
+  }
   return ev;
 }
 
