@@ -1,0 +1,6 @@
+{
+  "appId": "uk.finalkilometer.game",
+  "appName": "The Final Kilometer",
+  "webDir": "www",
+  "android": { "allowMixedContent": false }
+}
