@@ -217,19 +217,19 @@ function placeTokens(positions, focus) {
 // Game screens: header + strip + map filling the screen + a card drawer at the bottom.
 // pack: a human team id, to show the (i) pack check button in the drawer corner.
 function stage(head, drawer, { open = true, pack = null } = {}) {
-  return `<div class="stage">${head}${boardHtml()}<div class="drawer ${open ? '' : 'min'}" id="drawer"><button class="grab" id="grab" aria-label="Show or hide the drawer"><i></i></button>${pack ? `<button class="infobtn" id="packBtn" data-team="${esc(pack)}" aria-label="Pack check: cards left for each rider">i</button>` : ''}<div class="dcontent">${drawer}</div></div></div>`;
+  return `<div class="stage">${head}${boardHtml()}<div class="drawer ${open ? '' : 'min'}" id="drawer"><button class="grab" id="grab" aria-label="Show or hide the drawer"><i></i></button>${pack ? `<button class="infobtn" id="packBtn" aria-label="Pack check: cards left for each rider">i</button>` : ''}<div class="dcontent">${drawer}</div></div></div>`;
 }
-function bindStage(redraw) {
+function bindStage(redraw, packTeam = null) {
   const gr = document.getElementById('grab');
   if (gr) gr.onclick = () => { document.getElementById('drawer').classList.toggle('min'); redraw(); };
   const pb = document.getElementById('packBtn');
-  if (pb) pb.onclick = () => showPack(pb.dataset.team, ui.activeRider ? g.riders[ui.activeRider]?.type : 'R');
+  if (pb && packTeam) pb.onclick = () => showPack(packTeam, ui.activeRider && ui.activeRider.endsWith('-S') ? 'S' : 'R');
 }
 
 // Pack check: for each of the team's riders, every card the pack started the stage with
 // (after specialist swaps) and how many are still to come. Shown as mini cards with dots.
 function showPack(teamId, type = 'R') {
-  const t = E.team(g, teamId);
+  const t = g.teams.find((x) => x.id === teamId && x.kind === 'human');
   if (!t) return;
   const rs = t.riders.map((id) => g.riders[id]).filter((r) => r && r.deck);
   let cur = rs.find((r) => r.type === type) || rs[0];
@@ -245,7 +245,7 @@ function showPack(teamId, type = 'R') {
     return `<div class="sheet packsheet"><button class="packx" data-a="close" aria-label="Close">✕</button>
       <h2 class="ptitle">${RIDER_NAME[cur.type]}'s pack</h2>
       <p class="hint">${a && a.id !== 'std' ? `${esc(a.name)} · ` : ''}${left} of ${total} energy cards left</p>
-      ${rs.length > 1 ? `<div class="chips">${rs.map((r) => `<button class="chip ${r === cur ? 'sel' : ''}" data-pr="${r.id}">${RIDER_NAME[r.type]}</button>`).join('')}</div>` : ''}
+      ${rs.length > 1 ? `<div class="chips">${rs.map((r) => `<button class="chip ${r === cur ? 'sel' : ''}" data-pr="${r.type === 'S' ? 'S' : 'R'}">${RIDER_NAME[r.type]}</button>`).join('')}</div>` : ''}
       <div class="packgrid">${p.rows.map((x) => `<div class="pk ${x.left ? '' : 'out'}">${ecard(x.card, 'disabled tabindex="-1"', false, true)}<div class="pips">${pips(x)}</div><em>${x.left} of ${x.start}</em></div>`).join('')}
         <div class="pk">${ecard('F', 'disabled tabindex="-1"', false, true)}<div class="pips tiredn">${p.tired}</div><em>tired${p.startTired ? `<br>(${p.startTired} at start)` : ''}</em></div></div>
       <p class="hint">● still in the deck, recycled pile or hand &nbsp;○ played</p></div>`;
@@ -253,7 +253,7 @@ function showPack(teamId, type = 'R') {
   const paint = () => { m.innerHTML = body(); };
   m.addEventListener('click', (e) => {
     const pr = e.target.closest('[data-pr]');
-    if (pr) { cur = g.riders[pr.dataset.pr]; paint(); return; }
+    if (pr) { cur = rs.find((r) => r.type === (pr.dataset.pr === 'S' ? 'S' : 'R')) || cur; paint(); return; }
     if (e.target === m || e.target.closest('[data-a="close"]')) m.remove();
   });
   paint();
@@ -1047,7 +1047,7 @@ function renderEnergy() {
   app.innerHTML = stage(header(t.name, `ROUND ${g.round}`), body, { pack: t.id });
   bindMenu();
   const draw = () => drawBoard(boardOpts);
-  bindStage(draw);
+  bindStage(draw, t.id);
   draw();
   app.querySelectorAll('[data-rider]').forEach((el) => el.addEventListener('click', () => {
     ui.activeRider = el.dataset.rider; ui.sel = null;
