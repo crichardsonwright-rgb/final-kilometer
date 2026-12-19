@@ -81,6 +81,8 @@ div.trackopt { cursor: pointer; }
 .legend i { flex: none; width: 22px; height: 16px; border-radius: 2px; }
 .legend h3 { font: 400 17px var(--title); margin: 10px 0 2px; }
 .wxi { display: inline-block; width: 22px; text-align: center; flex: none; }
+svg.wind { vertical-align: -5px; }
+.wxi svg.wind { vertical-align: -6px; }
 .rfk { flex: none; font-size: 10px; background: var(--supply); color: var(--ink); border-radius: 3px; padding: 1px 3px; }
 
 /* Stage: map fills the screen, card drawer at the bottom */

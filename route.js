@@ -9,6 +9,14 @@ export const PAL = {
   lane: '#efe3c8',
 };
 
+// Crosswind sign: three curled gust lines on a white disc with a dark ring, so it reads
+// on any terrain colour beside the road. (x,y) = centre; r = disc radius.
+export const WIND_GUSTS = 'M-6.5 -3.2 H2.2 A2.6 2.6 0 1 0 -0.4 -5.8 M-7.5 0.6 H5 A2.8 2.8 0 1 1 2.2 3.4 M-6 4.3 H-0.6';
+export function windIcon(x, y, r = 10) {
+  const k = r / 10;
+  return `<g pointer-events="none" transform="translate(${x.toFixed(1)} ${y.toFixed(1)}) scale(${k.toFixed(3)})"><circle r="10" fill="#fff" stroke="${PAL.ink}" stroke-width="1.6"/><path d="${WIND_GUSTS}" fill="none" stroke="${PAL.down}" stroke-width="2.1" stroke-linecap="round"/></g>`;
+}
+
 // Little side-view cyclist. (x,y) = bottom-centre of the wheels. dir 1 = riding right, -1 = left.
 export function cyclist(x, y, color, { size = 22, dir = 1, letter = '', crashed = false, focus = false, jersey = null } = {}) {
   const s = size / 22;
@@ -358,6 +366,7 @@ export function routeMap(track, riders = [], opts = {}) {
     const fl = side(fin, 0.05, -0.75);
     s += `<g transform="translate(${f(fl.x)} ${f(fl.y)})"><rect x="-1.2" y="-22" width="2.4" height="22" fill="${PAL.ink}"/><path d="M1 -22 h14 v9 h-14z" fill="${PAL.red}"/></g>`;
   }
+  const windAt = [];
   geom.forEach((g, p) => {
     const q = sq[p];
     const w = sqWidth(q);
@@ -366,7 +375,12 @@ export function routeMap(track, riders = [], opts = {}) {
       const c = pt(geom[Math.min(p + 2, geom.length - 1)], 0.5, 0), k = U / 40;
       s += `<g transform="translate(${f(c.x)} ${f(c.y - U * 1.1)}) scale(${f(k)})" opacity=".92" pointer-events="none"><g stroke="${PAL.ink}" stroke-width="1.6"><ellipse cx="-14" cy="2" rx="13" ry="9" fill="#9aa9b6"/><ellipse cx="13" cy="2" rx="14" ry="10" fill="#9aa9b6"/><ellipse cx="0" cy="-6" rx="15" ry="12" fill="#b4c0c9"/></g><rect x="-26" y="2" width="52" height="9" fill="#9aa9b6"/><line x1="-27" y1="11" x2="27" y2="11" stroke="${PAL.ink}" stroke-width="1.6"/><g stroke="#4f7fa6" stroke-width="2" stroke-linecap="round"><line x1="-18" y1="16" x2="-22" y2="25"/><line x1="-8" y1="20" x2="-12" y2="29"/><line x1="2" y1="16" x2="-2" y2="25"/><line x1="12" y1="20" x2="8" y2="29"/><line x1="22" y1="16" x2="18" y2="25"/></g></g>`;
     }
-    if (q.w) { const c = side(p, 0.5, -(w / 2 + 0.35)); s += `<text x="${f(c.x)}" y="${f(c.y + 4)}" font-size="12" text-anchor="middle">${{ tail: '⏩', head: '⏪', cross: '↔', wet: '💧' }[q.w]}</text>`; }
+    if (q.w === 'cross') {
+      // on the inside of a tight bend the signs bunch up: skip one that would sit on top of another
+      const c = side(p, 0.5, -(w / 2 + 0.42));
+      if (!windAt.some((o) => Math.hypot(o.x - c.x, o.y - c.y) < 15)) { windAt.push(c); s += windIcon(c.x, c.y, 8.5); }
+    }
+    else if (q.w) { const c = side(p, 0.5, -(w / 2 + 0.35)); s += `<text x="${f(c.x)}" y="${f(c.y + 4)}" font-size="12" text-anchor="middle">${{ tail: '⏩', head: '⏪', cross: '↔', wet: '💧' }[q.w]}</text>`; }
     const toGo = fin - p;
     if (opts.numbers !== false && !small && toGo > 0 && toGo % 10 === 0 && p >= 5) { const c = side(p, 0.5, w / 2 + 0.38); s += `<text x="${f(c.x)}" y="${f(c.y + 4)}" font-size="11" text-anchor="middle" fill="${PAL.ink}" font-family="'Josefin Sans',sans-serif" font-weight="800">${toGo}</text>`; }
     if (p === track.refresh) { const c = side(p, 0.5, w / 2 + 0.55); s += `<g transform="translate(${f(c.x)} ${f(c.y)})"><rect x="-15" y="-7.5" width="30" height="15" rx="4" fill="${PAL.supply}" stroke="${PAL.ink}"/><text y="4" font-size="10" text-anchor="middle" fill="${PAL.ink}" font-weight="800" font-family="'Josefin Sans',sans-serif">+24</text></g>`; }
