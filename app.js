@@ -67,10 +67,14 @@ function autoPick(list, n) {
 }
 // How many stages the picker wants: the tour length, or what is left of a real-life tour.
 const pickN = (st) => (st.mode === 'real' ? realState(st).total - realState(st).played : tourLen(st));
+// The picked stages in riding order: the order they were tapped in the picker (st.tourPick keeps that order).
+const pickedStages = (st, list) => (st.tourPick || []).map((id) => list.find((c) => c.id === id)).filter(Boolean);
+// Where a stage rides in the tour (1, 2, ...), or 0 if it isn't picked.
+const pickOrder = (st, id) => (st.tourPick || []).indexOf(id) + 1;
 function tourPickProblems(st, list) {
   const n = pickN(st);
   const full = st.mode === 'real' ? realState(st).total : n;
-  const picked = list.filter((c) => (st.tourPick || []).includes(c.id));
+  const picked = pickedStages(st, list);
   const out = [];
   if (picked.length !== n) out.push(`Pick ${n} stages (${picked.length} picked).`);
   if (picked.filter((c) => c.tt === 'ttt').length > 1) out.push('Only one team time trial per tour.');
@@ -930,21 +934,22 @@ function stepStages(st) {
   const real = st.mode === 'real';
   if (!st.tourPick || !st.tourPick.every((id) => list.some((c) => c.id === id))) st.tourPick = real ? realDefaultPick(st, list) : autoPick(list, n);
   const tag = (x) => [x.tt === 'ttt' ? 'Team time trial' : x.tt === 'itt' ? 'Time trial' : '', x.extended ? 'Extended' : '', x.summit ? 'Summit finish' : ''].filter(Boolean).join(' · ');
-  return `${real ? `<p class="hint">Tick the ${n} stage${n === 1 ? '' : 's'} you still have to ride (stages ${realState(st).played + 1} to ${realState(st).total}). They are ridden in stage-card order.</p>` : `<div class="lenrow"><span>Stages</span><div class="chips">${TOUR_LENGTHS.map((k) => `<button class="chip ${n === k ? 'sel' : ''}" data-tlen="${k}">${k}</button>`).join('')}</div></div>`}
+  return `${real ? `<p class="hint">Tick the ${n} stage${n === 1 ? '' : 's'} you still have to ride (stages ${realState(st).played + 1} to ${realState(st).total}). They are ridden in the order you tick them.</p>` : `<div class="lenrow"><span>Stages</span><div class="chips">${TOUR_LENGTHS.map((k) => `<button class="chip ${n === k ? 'sel' : ''}" data-tlen="${k}">${k}</button>`).join('')}</div></div>
+    <p class="hint">Stages are ridden in the order you tick them. Untick a stage to take it out; the rest move up.</p>`}
     <div class="row"><button class="mini" id="tpAuto">${real ? 'Last stages in the pack' : 'Pick for me'}</button><button class="mini" id="tpClear">Clear</button></div>
     <div class="carwrap"><button class="carnav" data-dir="-1" aria-label="Previous stage">‹</button>
-    <div class="carousel" id="car">${list.map((c, k) => { const x = courseFacts(c); const on = st.tourPick.includes(c.id); return `<div class="scard ${on ? 'on' : ''}" data-k="${k}" data-id="${esc(c.id)}">
+    <div class="carousel" id="car">${list.map((c, k) => { const x = courseFacts(c); const on = pickOrder(st, c.id); return `<div class="scard ${on ? 'on' : ''}" data-k="${k}" data-id="${esc(c.id)}">
       <div class="shead"><b>${esc(stageLabel(c))}</b><small>${k + 1} of ${list.length}</small></div>
       <div class="smap" data-map="${k}"></div>
       <div class="profile">${elevationStrip(x.track, [], { width: 300, height: 40 })}</div>
       <div class="facts"><div><b>${x.squares}</b>squares</div><div><b>${x.sprint}</b>sprint</div><div><b>${x.mountain}</b>mountain</div></div>
       <p class="stag">${esc(tag(x) || x.words.join(' · '))}</p>
-      <button class="incl" data-inc="${esc(c.id)}"><i></i><span>${on ? 'Included in your tour' : 'Include this stage'}</span></button></div>`; }).join('')}</div>
+      <button class="incl" data-inc="${esc(c.id)}"><i>${on || ''}</i><span>${on ? `Tour stage ${on}` : 'Include this stage'}</span></button></div>`; }).join('')}</div>
     <button class="carnav" data-dir="1" aria-label="Next stage">›</button></div>
-    <div class="dots" id="dots">${list.map((c, k) => `<button class="${st.tourPick.includes(c.id) ? 'in' : ''}" data-dot="${k}" aria-label="Stage ${esc(c.stage ?? k + 1)}"></button>`).join('')}</div>`;
+    <div class="dots" id="dots">${list.map((c, k) => `<button class="${pickOrder(st, c.id) ? 'in' : ''}" data-dot="${k}" aria-label="Stage ${esc(c.stage ?? k + 1)}"></button>`).join('')}</div>`;
 }
 function tourTotals(st, list) {
-  const picked = list.filter((c) => st.tourPick.includes(c.id));
+  const picked = pickedStages(st, list);
   const t = picked.reduce((a, c) => { const x = courseFacts(c); a.sq += x.squares; a.sp += x.sprint; a.mt += x.mountain; a.sum += x.summit ? 1 : 0; a.ext += x.extended ? 1 : 0; a.tt += x.tt ? 1 : 0; return a; }, { sq: 0, sp: 0, mt: 0, sum: 0, ext: 0, tt: 0 });
   return { picked, ...t };
 }
@@ -956,21 +961,24 @@ function bindStages(st) {
   const bar = () => {
     const t = tourTotals(st, list);
     const probs = tourPickProblems(st, list);
-    document.getElementById('tourBar').innerHTML = `<div class="tourbar"><div><b>${t.picked.length}/${n()}</b>stages</div><div><b>${t.sq}</b>squares</div><div><b>${t.sp} · ${t.mt}</b>sprint · mtn</div></div>${probs.length ? `<p class="warn center">${probs.map(esc).join(' ')}</p>` : ''}`;
+    const ttt = st.mode === 'real' ? -1 : t.picked.findIndex((c) => c.tt === 'ttt'); // a TTT picked after another stage
+    document.getElementById('tourBar').innerHTML = `<div class="tourbar"><div><b>${t.picked.length}/${n()}</b>stages</div><div><b>${t.sq}</b>squares</div><div><b>${t.sp} · ${t.mt}</b>sprint · mtn</div></div>${t.picked.length ? `<p class="hint center">Riding order: ${t.picked.map((c) => esc(c.mine ? '★' + (c.stage ?? c.name) : c.stage ?? c.name)).join(', ')}</p>` : ''}${probs.length ? `<p class="warn center">${probs.map(esc).join(' ')}</p>` : ''}${ttt > 0 ? '<p class="hint center">Team time trials usually open a tour. <button class="mini" id="tttFirst">Ride it first</button></p>' : ''}`;
+    const tb = document.getElementById('tttFirst');
+    if (tb) tb.onclick = () => { const id = t.picked[ttt].id; st.tourPick = [id, ...st.tourPick.filter((x) => x !== id)]; paint(); bar(); saveSetup(st); };
     setNext(!probs.length);
   };
-  const paint = (id) => {
-    const on = st.tourPick.includes(id);
-    const card = car.querySelector(`.scard[data-id="${CSS.escape(id)}"]`);
-    card.classList.toggle('on', on);
-    card.querySelector('.incl span').textContent = on ? 'Included in your tour' : 'Include this stage';
-    document.querySelector(`[data-dot="${card.dataset.k}"]`).classList.toggle('in', on);
-  };
+  // Every card shows its place in the riding order, so unticking one renumbers the rest.
+  const paint = () => car.querySelectorAll('.scard').forEach((card) => {
+    const on = pickOrder(st, card.dataset.id);
+    card.classList.toggle('on', !!on);
+    card.querySelector('.incl i').textContent = on || '';
+    card.querySelector('.incl span').textContent = on ? `Tour stage ${on}` : 'Include this stage';
+    document.querySelector(`[data-dot="${card.dataset.k}"]`).classList.toggle('in', !!on);
+  });
   car.querySelectorAll('[data-inc]').forEach((el) => el.addEventListener('click', () => {
-    const id = el.dataset.inc; const cur = new Set(st.tourPick);
-    if (cur.has(id)) cur.delete(id); else cur.add(id);
-    st.tourPick = list.filter((c) => cur.has(c.id)).map((c) => c.id);
-    paint(id); bar(); saveSetup(st);
+    const c = list.find((x) => x.id === el.dataset.inc); if (!c) return;
+    st.tourPick = st.tourPick.includes(c.id) ? st.tourPick.filter((id) => id !== c.id) : [...st.tourPick, c.id];
+    paint(); bar(); saveSetup(st);
   }));
   // draw each stage's route only when its card comes into view
   const drawMap = (el) => { if (el.dataset.done) return; el.dataset.done = '1'; const w = el.clientWidth || 280, h = el.clientHeight || 180; el.innerHTML = courseMap(list[+el.dataset.map], w, h); };
@@ -1037,11 +1045,11 @@ function stepSummary(st) {
   const restAt = E.restDayAfter(t.picked.length || n);
   const restOn = n > 7 || (n === 7 && st.tourRest);
   const probs = tourPickProblems(st, list);
-  return `<div class="stagegrid">${list.map((c, k) => { const x = courseFacts(c); const on = st.tourPick.includes(c.id); return `<button class="stagepick ${on ? 'sel' : ''}" data-goto="${k}"><b>${c.mine ? '★' + esc(c.stage ?? '') : esc(c.stage ?? c.name)}</b><small>${x.squares} sq${x.tt ? `<br>${x.tt.toUpperCase()}` : x.summit ? '<br>▲ finish' : ''}</small></button>`; }).join('')}</div>
-    <p class="hint">Dark stages are in your tour. Tap any stage to go back to its card.</p>
+  return `<div class="stagegrid">${list.map((c, k) => { const x = courseFacts(c); const on = pickOrder(st, c.id); return `<button class="stagepick ${on ? 'sel' : ''}" data-goto="${k}">${on ? `<em class="ord" aria-label="tour stage ${on}">${on}</em>` : ''}<b>${c.mine ? '★' + esc(c.stage ?? '') : esc(c.stage ?? c.name)}</b><small>${x.squares} sq${x.tt ? `<br>${x.tt.toUpperCase()}` : x.summit ? '<br>▲ finish' : ''}</small></button>`; }).join('')}</div>
+    <p class="hint">Dark stages are in your tour; the gold number is the order they are ridden in. Tap any stage to go back to its card.</p>
     ${probs.length ? `<p class="warn">${probs.map(esc).join('<br>')}</p>` : ''}
     <div class="box tourtot"><table class="sheet-t"><tbody>
-      <tr><td>Stages</td><td class="num">${t.picked.length}${t.picked.length ? ` (${t.picked.map((c) => esc(c.mine ? c.name : c.stage ?? c.name)).join(', ')})` : ''}</td></tr>
+      <tr><td>Stages, in riding order</td><td class="num">${t.picked.length}${t.picked.length ? ` (${t.picked.map((c) => esc(c.mine ? c.name : c.stage ?? c.name)).join(', ')})` : ''}</td></tr>
       <tr><td>Total distance</td><td class="num">${t.sq} squares</td></tr>
       <tr><td>Sprint points on offer</td><td class="num">${t.sp}</td></tr>
       <tr><td>Mountain points on offer</td><td class="num">${t.mt}</td></tr>
@@ -1082,7 +1090,7 @@ function realDefaultPick(st, list) {
 }
 function buildRealTour(st, rng) {
   const r = realState(st);
-  const stages = gtStages(st).filter((c) => (st.tourPick || []).includes(c.id));
+  const stages = pickedStages(st, gtStages(st));
   const restAfter = r.rest > r.played ? [r.rest - 1] : [];
   return E.resumeTour({ players: st.players, peloton: st.peloton, powerhouse: st.powerhouse, weather: st.weather, stages, restAfter, scoring: E.cleanScoring(st.scoring), startOrder: st.startOrder === 'gc' ? 'gc' : 'tp' },
     { played: r.played, teams: r.tp, riders: r.riders, fatigue: r.fatigue }, rng);
@@ -1180,12 +1188,12 @@ function stepRealSummary(st) {
   const gc = E.classification(tr, 'time');
   const lead = gc.length ? tr.riders[gc[0]].time : 0;
   const name = (id) => { const t = tr.teams[id.replace(/-[RS]$/, '')]; return `<span class="dot" style="background:${colorHex(t.color)}"></span>${esc(t.name.replace(' (bot)', ''))} ${RIDER_NAME[id.slice(-1)]}`; };
-  const picked = list.filter((c) => (st.tourPick || []).includes(c.id));
+  const picked = pickedStages(st, list);
   const teams = E.tourRanking(tr);
   return `${probs.length ? `<p class="warn">${probs.map(esc).join('<br>')} Go back to Stages still to ride.</p>` : ''}
     <div class="box tourtot"><table class="sheet-t"><tbody>
       <tr><td>Next stage</td><td class="num">${r.played + 1} of ${r.total}</td></tr>
-      <tr><td>Still to ride</td><td class="num">${picked.map((c) => esc(c.stage ?? c.name)).join(', ') || 'none picked'}</td></tr>
+      <tr><td>Still to ride, in order</td><td class="num">${picked.map((c) => esc(c.stage ?? c.name)).join(', ') || 'none picked'}</td></tr>
       <tr><td>Rest day</td><td class="num">${r.rest ? (r.rest <= r.played ? `after stage ${r.rest} (done)` : `after stage ${r.rest}`) : 'none'}</td></tr>
       <tr><td>Weather</td><td class="num">${st.weather ? 'on' : 'off'}</td></tr>
     </tbody></table></div>
@@ -1219,7 +1227,7 @@ function startRace(st) {
   } else if (st.mode === 'tour') {
     const list = gtStages(st);
     if (tourPickProblems(st, list).length) { renderSetup(); return; }
-    const stages = list.filter((c) => st.tourPick.includes(c.id));
+    const stages = pickedStages(st, list);
     const n = stages.length;
     const rest = n > 7 || (n === 7 && st.tourRest);
     tour = E.newTour({ players: st.players, peloton: st.peloton, powerhouse: st.powerhouse, weather: st.weather, startFatigue: st.startFatigue, stages, restAfter: rest ? [E.restDayAfter(n)] : [], scoring: E.cleanScoring(st.scoring), startOrder: st.startOrder === 'gc' ? 'gc' : 'tp' });
