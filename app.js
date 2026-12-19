@@ -489,13 +489,14 @@ function netOnMessage(m) {
     if (ui.screen === 'link' || (had && ['game', 'reveal', 'ttround'].includes(ui.screen))) go('link', { note: had ? 'The host has left the race.' : '' });
   }
 }
-let nearbyLink = null;
-function netStart(role) {
-  if (net.link && net.link !== nearbyLink) net.link.close(true);
+const nativeLinks = {};
+function netStart(role, plugin = 'Nearby') {
+  if (net.link && !Object.values(nativeLinks).includes(net.link)) net.link.close(true);
   net.role = role;
   if (N.hasNearby()) {
-    // Android app: one Bluetooth / Wi-Fi Direct link, reused.
-    if (nearbyLink) nearbyLink.close(true); else nearbyLink = new N.NearbyLink(role);
+    // Android app: one native link per kind (Bluetooth / Wi-Fi Direct, or hotspot), reused.
+    for (const l of Object.values(nativeLinks)) l.close(true);
+    const nearbyLink = nativeLinks[plugin] ||= new N.NearbyLink(role, plugin);
     nearbyLink.role = role;
     nearbyLink.found.clear();
     nearbyLink.onfound = () => { if (ui.screen === 'link' && ui.linkStep === 'nbJoin') render(); };
@@ -559,6 +560,11 @@ function renderLink() {
         : guestNet() ? '<button class="btn" id="toRace">Back to the race</button>'
           : `<p class="netwait"><span class="spin" aria-hidden="true"></span>Waiting for ${esc(net.peer || 'the host')} to start the race…</p>`}
       <button class="btn secondary" id="unlink">Disconnect</button>`;
+  } else if (step === 'lanHost' || step === 'lanJoin') {
+    body = `<div class="ptitle">${step === 'lanHost' ? 'Hosting over your hotspot' : 'Joining over the hotspot'}</div>
+      ${err ? '' : `<p class="netwait"><span class="spin" aria-hidden="true"></span>${step === 'lanHost' ? 'Waiting for the other phone to join…' : 'Connecting…'}</p>`}
+      <p>${step === 'lanHost' ? 'Keep your hotspot on. On the other phone, join this phone\'s hotspot in Wi-Fi settings, then open the app and tap <b>Two phones</b>, <b>Join over hotspot</b>.' : 'This phone must be connected to the host\'s hotspot.'}</p>
+      ${err}${step === 'lanJoin' && err ? '<button class="btn" id="lanRetry">Try again</button>' : ''}<button class="btn secondary" id="cancel">Back</button>`;
   } else if (step === 'nbHost') {
     body = `<div class="ptitle">Hosting</div>
       <p class="netwait"><span class="spin" aria-hidden="true"></span>Waiting for the other phone to join…</p>
@@ -589,7 +595,9 @@ function renderLink() {
     body = `<p>Each player picks their cards on their own phone, at the same time. One phone sets up and runs the race; the other joins it.</p>
       ${N.hasNearby() ? '<div class="box"><b>The phones connect over Bluetooth and Wi-Fi Direct.</b> No Wi-Fi network or hotspot needed, and it works in airplane mode: just switch Bluetooth and Wi-Fi back on in the quick settings on both phones.</div>' : tip}${ui.note ? `<p class="hint">${esc(ui.note)}</p>` : ''}${err}
       <button class="btn" id="beHost">Host: I'll set up the race</button>
-      <button class="btn secondary" id="beGuest">${N.hasNearby() ? 'Join the host' : "Join: scan the host's code"}</button>`;
+      <button class="btn secondary" id="beGuest">${N.hasNearby() ? 'Join the host' : "Join: scan the host's code"}</button>
+      ${N.hasNearby() ? `<h3 class="ptitle">Or over a hotspot</h3><p class="hint">If Bluetooth won't connect: the phone that runs the hotspot hosts, and the other phone joins that hotspot first.</p>
+        <button class="btn secondary" id="lanHost">Host over hotspot</button><button class="btn secondary" id="lanJoin">Join over hotspot</button>` : ''}`;
   }
   app.innerHTML = `${backHeader('Two phones')}<div class="wiz netlink">${body}</div>`;
   bindMenu();
@@ -612,6 +620,10 @@ function renderLink() {
   if (N.hasNearby()) {
     on('beHost', async () => { const L2 = netStart('host'); ui.linkErr = ''; ui.linkStep = 'nbHost'; render(); try { await L2.start('Host'); } catch (e) { fail(e); } });
     on('beGuest', async () => { const L2 = netStart('guest'); ui.linkErr = ''; ui.linkStep = 'nbJoin'; render(); try { await L2.start(); } catch (e) { fail(e); } });
+    const lanGo = async (role) => { const L2 = netStart(role, 'Lan'); ui.linkErr = ''; ui.linkStep = role === 'host' ? 'lanHost' : 'lanJoin'; render(); try { await L2.start(); } catch (e) { fail(e); } };
+    on('lanHost', () => lanGo('host'));
+    on('lanJoin', () => lanGo('guest'));
+    on('lanRetry', () => lanGo('guest'));
     app.querySelectorAll('[data-ep]').forEach((el) => el.addEventListener('click', async () => { ui.linkBusy = true; ui.linkErr = ''; render(); try { await net.link.connectTo(el.dataset.ep, 'Guest'); } catch (e) { fail(e); } }));
   }
   const useCode = async (code) => {

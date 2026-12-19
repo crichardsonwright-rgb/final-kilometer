@@ -246,16 +246,19 @@ export async function keepAwake(on) {
 // which works in airplane mode with no Wi-Fi network or hotspot. Same message format as the WebRTC link.
 const cap = () => window.Capacitor;
 export const hasNearby = () => !!(cap()?.isNativePlatform?.() || cap()?.platform === 'android') && typeof cap()?.nativePromise === 'function';
-const nb = (method, opts = {}) => cap().nativePromise('Nearby', method, opts);
 
 export class NearbyLink extends Link {
-  constructor(role) {
+  // plugin: 'Nearby' (Bluetooth / Wi-Fi Direct) or 'Lan' (the host runs a hotspot, the guest joins it)
+  constructor(role, plugin = 'Nearby') {
     super(role);
+    this.plugin = plugin;
+    const nb = (method, opts = {}) => cap().nativePromise(plugin, method, opts);
+    this.nb = nb;
     this.found = new Map();
     this.onfound = () => {};
     this.onerror = () => {};
     this.subs = [];
-    const on = (ev, fn) => this.subs.push(cap().nativeCallback('Nearby', 'addListener', { eventName: ev }, (data) => fn(data || {})));
+    const on = (ev, fn) => this.subs.push(cap().nativeCallback(plugin, 'addListener', { eventName: ev }, (data) => fn(data || {})));
     on('found', (d) => { if (d.id) { this.found.set(d.id, String(d.name || 'Phone')); this.onfound(); } });
     on('lost', (d) => { this.found.delete(d.id); this.onfound(); });
     on('connected', () => {
@@ -280,22 +283,23 @@ export class NearbyLink extends Link {
     if (was) this.onstatus('closed');
   }
   async start(name) {
-    await nb('ensurePermissions');
-    if (this.role === 'host') await nb('host', { name });
-    else await nb('join');
+    if (this.plugin === 'Lan') { await this.nb(this.role === 'host' ? 'host' : 'join', {}); return; }
+    await this.nb('ensurePermissions');
+    if (this.role === 'host') await this.nb('host', { name });
+    else await this.nb('join');
   }
-  async connectTo(id, name) { await nb('connect', { id, name }); }
+  async connectTo(id, name) { await this.nb('connect', { id, name }); }
   _raw(obj) {
     if (!this.open) return false;
-    nb('send', { data: JSON.stringify(obj) }).catch(() => {});
+    this.nb('send', { data: JSON.stringify(obj) }).catch(() => {});
     return true;
   }
   close(quiet = false) {
     const was = this.open;
     this.open = false;
     clearInterval(this.timer);
-    nb('stop').catch(() => {});
-    for (const id of this.subs) { try { cap().nativeCallback('Nearby', 'removeListener', { callbackId: id, eventName: '' }, () => {}); } catch {} }
+    this.nb('stop').catch(() => {});
+    for (const id of this.subs) { try { cap().nativeCallback(this.plugin, 'removeListener', { callbackId: id, eventName: '' }, () => {}); } catch {} }
     this.subs = [];
     if (was && !quiet) this.onstatus('closed');
   }
