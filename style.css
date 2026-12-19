@@ -329,3 +329,17 @@ input[type=search] { width: 100%; font: inherit; font-size: 16px; padding: 10px 
 .scrow .tm input { width: 50%; }
 .scrow .tm i { font-style: normal; }
 .scrow.head .tm { display: block; }
+
+/* Two phones */
+.netlink p { margin: 8px 4px; }
+.netok { font-weight: 700; color: var(--green); font-size: 18px; margin: 14px 4px 4px; }
+.netwait { display: flex; align-items: center; gap: 10px; font-size: 15px; }
+.spin { flex: none; width: 18px; height: 18px; border: 3px solid var(--line); border-top-color: var(--red); border-radius: 50%; animation: spin 0.9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.qrbox { display: flex; justify-content: center; margin: 12px 0; }
+.qrbox svg { max-width: 82vw; height: auto; border: 2px solid var(--ink); border-radius: 6px; }
+.cam { display: block; width: 100%; max-height: 52vh; object-fit: cover; background: var(--ink); border-radius: 6px; margin: 8px 0; }
+.paste { margin: 10px 4px; font-size: 14px; }
+.paste summary { cursor: pointer; color: var(--muted); }
+.paste textarea { width: 100%; margin-top: 6px; font: 12px/1.3 monospace; border: 2px solid var(--ink); border-radius: 4px; padding: 6px; background: var(--paper2); color: var(--ink); word-break: break-all; }
+.netbar { position: fixed; left: 0; right: 0; top: 0; z-index: 40; border: 0; padding: 10px 12px; background: var(--red); color: var(--paper); font-weight: 700; font-size: 14px; text-align: center; }
