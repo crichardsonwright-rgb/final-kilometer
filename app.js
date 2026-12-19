@@ -117,7 +117,7 @@ function legendHtml(track) {
     [PAL.cobble, 'Cobbles: 1 lane, no slipstream', has((q) => q.t === 'cobble')],
     [PAL.supply, 'Feed zone: 3 lanes, every card at least 4', has((q) => q.t === 'supply')]]
     .filter((x) => x[2]).map(([c, l]) => `<div><i style="background:${c}"></i>${l}</div>`);
-  if (has((q) => q.hazard && q.w !== 'wet')) items.push(`<div><i style="background:${PAL.flat};box-shadow:inset 0 0 0 2px ${PAL.sun}"></i>Sharp bend (wet): crash if you are blocked and stop here or get bumped back off it</div>`);
+  if (has((q) => q.hazard && q.w !== 'wet')) items.push(`<div><i style="background:${PAL.flat};box-shadow:inset 0 0 0 2px ${PAL.sun}"></i>Sharp bend (wet): crash if you are blocked and stop here${E.HOUSE.wetBump ? ' or get bumped back off it' : ''}</div>`);
   if (has((q) => q.fork)) items.push(`<div><i style="background:${PAL.tree2};border-radius:50%"></i>Roundabout: take the inner lane (3 squares) if you can stop there; the outer lane is 5 squares. No lane changes and no slipstream between the lanes.</div>`);
   if (track.refresh >= 0) items.push('<div><b class="rfk">+24</b>Refresh point: everyone takes back up to 24 energy</div>');
   items.push('<div><span class="wxi">🏁</span>Finish line · numbers count the squares to go</div>');
@@ -681,6 +681,9 @@ function backHeader(title, sub = '') {
   return `<header class="bar"><button class="backbtn" id="backBtn" aria-label="Back">‹</button><h1>${esc(title)}</h1><span class="sub">${esc(sub)}</span><button class="menubtn" id="menuBtn" aria-label="Menu"><i></i></button></header>`;
 }
 
+const WETBUMP_KEY = 'fk_house_wetbump';
+function applyHouse() { try { E.HOUSE.wetBump = localStorage.getItem(WETBUMP_KEY) === '1'; } catch {} }
+applyHouse();
 function renderSettings() {
   const ap = artPack(), cp = coursePack();
   app.innerHTML = `${backHeader('Settings')}
@@ -690,10 +693,13 @@ function renderSettings() {
   <div class="panel"><h2>Course pack</h2>
     <p class="hint">${cp ? `Loaded: ${cp.length} courses (Grand Tour stages and single races).` : 'Not loaded. The Grand Tour and the stage cards need it.'}</p>
     <div class="row"><button class="btn secondary" id="cpAdd">${cp ? 'Replace' : 'Load course pack'}</button>${cp ? '<button class="btn secondary" id="cpRm">Remove</button>' : ''}</div></div>
+  <div class="panel"><h2>House rules</h2>
+    <label class="toggle"><input type="checkbox" id="wetBump" ${E.HOUSE.wetBump ? 'checked' : ''}><span>Crash when bumped off a wet square<small>A blocked rider who tried to land on a wet square (sharp corner or wet weather) and was bumped back crashes, even if they end up on a dry square. Off (the default): the rulebook, where you only crash if you stop on a wet square. Applies straight away, also to a race in progress.</small></span></label></div>
   <div class="panel"><h2>On this phone</h2><p class="hint">Works offline. Add it to your home screen from the browser menu. Packs, your courses and saved races stay on this phone only.</p></div>
   <input type="file" id="artFile" accept=".json,application/json" hidden><input type="file" id="cpFile" accept=".json,application/json" hidden>`;
   bindMenu();
   document.getElementById('backBtn').onclick = () => go('home');
+  document.getElementById('wetBump').onchange = (e) => { try { localStorage.setItem(WETBUMP_KEY, e.target.checked ? '1' : '0'); } catch {} applyHouse(); };
   const af = document.getElementById('artFile');
   document.getElementById('artAdd').onclick = () => af.click();
   af.onchange = async () => {
@@ -1716,7 +1722,7 @@ function renderRules() {
   <li><b>Descents</b> (blue): starting on a descent, every card counts as at least 5.</li>
   <li><b>Feed zone</b> (mustard, 3 lanes, extended stages only): starting here, every card counts as at least 4.</li>
   <li><b>Cobbles</b> (brown): a single lane, and no slipstream.</li>
-  <li><b>Crash risk</b> (gold outline on sharp bends, or wet road weather): if you are blocked and stop here, or are bumped back off one of these squares, you crash. You lose 2 from your next move and nobody slipstreams to or from you.</li></ul>
+  <li><b>Crash risk</b> (gold outline on sharp bends, or wet road weather): if you are blocked and stop here, or (house rule, if switched on in Settings) are bumped back off one of these squares, you crash. You lose 2 from your next move and nobody slipstreams to or from you.</li></ul>
   <h3>3. Slipstream</h3>
   <p>Starting from the back, any group of riders with exactly one empty square in front of them and another rider just beyond moves up one square. Groups can chain together. No slipstream on climbs or cobbles.</p>
   <h3>4. Fatigue</h3>
@@ -1727,7 +1733,7 @@ function renderRules() {
   <p>The <b>Peloton</b> moves both riders the same amount from one shared deck, and sometimes attacks (front rider 2, back rider 9). The <b>Powerhouse</b> team flips a card for each rider. Neither team takes fatigue. With two players, add the Peloton to make the race busier.</p>
   <h3>Weather (optional)</h3>
   <p>Switch it on in the race options. Each weather section shows its symbol on every square:</p>
-  <ul><li>⏩ <b>Tailwind:</b> a rider starting here draws 5 cards instead of 4.</li><li>⏪ <b>Headwind:</b> a rider starting here draws only 3 cards.</li><li>↔ <b>Crosswind:</b> no slipstream to or from riders here.</li><li>💧 <b>Wet road:</b> a rider who is blocked and stops here, or is bumped back off it, crashes.</li></ul>
+  <ul><li>⏩ <b>Tailwind:</b> a rider starting here draws 5 cards instead of 4.</li><li>⏪ <b>Headwind:</b> a rider starting here draws only 3 cards.</li><li>↔ <b>Crosswind:</b> no slipstream to or from riders here.</li><li>💧 <b>Wet road:</b> a rider who is blocked and stops here (or, with the house rule on, is bumped back off it) crashes.</li></ul>
   <h3>Extended stages</h3>
   <p>Extended stages are 24 squares longer and have a feed zone with a <b>+24 refresh point</b> at its end. At the end of the round when the first rider reaches it, every player takes back played cards worth up to 24 energy for each rider (25 for the rider who got there first) and shuffles their deck. Fatigue cards can't be taken back.</p>
   <h3>Specialist riders</h3>

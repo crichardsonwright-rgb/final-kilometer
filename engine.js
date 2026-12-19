@@ -1266,6 +1266,10 @@ const cellBlocked = (g, c) => {
 };
 
 // Effective movement for a card from a position (ignoring other riders).
+// House rules, set per phone from Settings (the host's phone decides in two-phone play).
+// wetBump: a blocked rider bumped back off a wet square crashes even if they stop on a dry one.
+export const HOUSE = { wetBump: false };
+
 export function effectiveMove(g, pos, value, crashed = false, card = null, lane = null, branch = 0) {
   const sq = g.track.squares;
   let v = value;
@@ -1355,9 +1359,9 @@ export function moveRider(g, r, value, card = null) {
   const blocked = plan.i + 1 < plan.want;
   let crash = false;
   // Wet squares (sharp-corner squares, wet weather): a blocked rider crashes if they stop on one, or if
-  // they were bumped back off one, having tried to land there (house rule; the rulebook only counts the
-  // square they stop on). Squares beyond a road fully blocked by crashed riders don't count.
-  if (blocked && (sq[r.pos].hazard || path.slice(plan.i + 1).some((c) => sq[c.p].hazard))) { r.crashed = true; crash = true; }
+  // they were bumped back off one, having tried to land there (house rule HOUSE.wetBump; the rulebook only
+  // counts the square they stop on). Squares beyond a road fully blocked by crashed riders don't count.
+  if (blocked && (sq[r.pos].hazard || (HOUSE.wetBump && path.slice(plan.i + 1).some((c) => sq[c.p].hazard)))) { r.crashed = true; crash = true; }
   if (hasPower(card, 'H') && !crash) {
     const here = cellOf(g, r);
     const ahead = nextCells(g, here);
