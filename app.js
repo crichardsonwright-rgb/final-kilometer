@@ -489,10 +489,19 @@ function netOnMessage(m) {
     if (ui.screen === 'link' || (had && ['game', 'reveal', 'ttround'].includes(ui.screen))) go('link', { note: had ? 'The host has left the race.' : '' });
   }
 }
+let nearbyLink = null;
 function netStart(role) {
-  if (net.link) net.link.close(true);
+  if (net.link && net.link !== nearbyLink) net.link.close(true);
   net.role = role;
-  net.link = new N.Link(role);
+  if (N.hasNearby()) {
+    // Android app: one Bluetooth / Wi-Fi Direct link, reused.
+    if (nearbyLink) nearbyLink.close(true); else nearbyLink = new N.NearbyLink(role);
+    nearbyLink.role = role;
+    nearbyLink.found.clear();
+    nearbyLink.onfound = () => { if (ui.screen === 'link' && ui.linkStep === 'nbJoin') render(); };
+    nearbyLink.onerror = (msg) => { if (ui.screen === 'link') { ui.linkErr = msg; ui.linkBusy = false; render(); } };
+    net.link = nearbyLink;
+  } else net.link = new N.Link(role);
   net.link.onmessage = netOnMessage;
   net.link.onstatus = (s) => {
     if (s === 'open') {
@@ -550,6 +559,18 @@ function renderLink() {
         : guestNet() ? '<button class="btn" id="toRace">Back to the race</button>'
           : `<p class="netwait"><span class="spin" aria-hidden="true"></span>Waiting for ${esc(net.peer || 'the host')} to start the race…</p>`}
       <button class="btn secondary" id="unlink">Disconnect</button>`;
+  } else if (step === 'nbHost') {
+    body = `<div class="ptitle">Hosting</div>
+      <p class="netwait"><span class="spin" aria-hidden="true"></span>Waiting for the other phone to join…</p>
+      <p>On the other phone, open the app, tap <b>Two phones</b>, then <b>Join</b>.</p>
+      ${err}<button class="btn secondary" id="cancel">Back</button>`;
+  } else if (step === 'nbJoin') {
+    const list = [...(L?.found || new Map()).entries()];
+    body = `<div class="ptitle">Join a race</div>
+      ${ui.linkBusy ? '<p class="netwait"><span class="spin" aria-hidden="true"></span>Connecting…</p>'
+        : list.length ? `<p>Tap the host's phone:</p>${list.map(([id, nm]) => `<button class="btn" data-ep="${esc(id)}">${esc(nm)}</button>`).join('')}`
+          : '<p class="netwait"><span class="spin" aria-hidden="true"></span>Looking for the host\'s phone…</p>'}
+      ${err}<button class="btn secondary" id="cancel">Back</button>`;
   } else if (step === 'hostCode' || step === 'guestCode') {
     const host = step === 'hostCode';
     body = `<div class="ptitle">${host ? 'Step 1 of 2' : 'Step 2 of 2'}</div>
@@ -566,28 +587,33 @@ function renderLink() {
       ${err}${pasteBox}<button class="btn secondary" id="cancel">Back</button>`;
   } else {
     body = `<p>Each player picks their cards on their own phone, at the same time. One phone sets up and runs the race; the other joins it.</p>
-      ${tip}${ui.note ? `<p class="hint">${esc(ui.note)}</p>` : ''}${err}
+      ${N.hasNearby() ? '<div class="box"><b>The phones connect over Bluetooth and Wi-Fi Direct.</b> No Wi-Fi network or hotspot needed, and it works in airplane mode: just switch Bluetooth and Wi-Fi back on in the quick settings on both phones.</div>' : tip}${ui.note ? `<p class="hint">${esc(ui.note)}</p>` : ''}${err}
       <button class="btn" id="beHost">Host: I'll set up the race</button>
-      <button class="btn secondary" id="beGuest">Join: scan the host's code</button>`;
+      <button class="btn secondary" id="beGuest">${N.hasNearby() ? 'Join the host' : "Join: scan the host's code"}</button>`;
   }
   app.innerHTML = `${backHeader('Two phones')}<div class="wiz netlink">${body}</div>`;
   bindMenu();
   document.getElementById('backBtn').onclick = () => { stopScan(); go(guestNet() || hostNet() ? 'game' : 'home'); };
   const on = (id, fn) => { const el = document.getElementById(id); if (el) el.onclick = fn; };
   const fail = (e) => { ui.linkBusy = false; ui.linkErr = e?.message || String(e); render(); };
-  on('beHost', async () => {
+  if (!N.hasNearby()) on('beHost', async () => {
     const L2 = netStart('host');
     ui.linkErr = '';
     try { await N.openCamera(); } catch {}
     try { ui.code = await L2.makeOffer(); ui.linkStep = 'hostCode'; render(); } catch (e) { fail(e); }
   });
-  on('beGuest', () => { netStart('guest'); ui.linkErr = ''; ui.linkStep = 'guestScan'; render(); });
+  if (!N.hasNearby()) on('beGuest', () => { netStart('guest'); ui.linkErr = ''; ui.linkStep = 'guestScan'; render(); });
   on('scanReply', () => { ui.linkErr = ''; ui.linkStep = 'hostScan'; render(); });
-  on('cancel', () => { stopScan(); if (net.link) net.link.close(true); N.closeCamera(); ui.linkStep = 'start'; ui.linkErr = ''; render(); });
+  on('cancel', () => { stopScan(); ui.linkBusy = false; if (net.link) net.link.close(true); N.closeCamera(); ui.linkStep = 'start'; ui.linkErr = ''; render(); });
   on('unlink', () => { netStop(); go('home'); });
   on('toRace', () => go('game'));
   on('setUp', () => go('setup', { setup: loadSetup(), step: 0 }));
   on('moveP2', () => { g.netGuest = E.humanTeams(g)[1].id; if (tour) tour.netGuest = g.netGuest; g.netLocked = {}; ui.handOpen = false; save(); go('game'); });
+  if (N.hasNearby()) {
+    on('beHost', async () => { const L2 = netStart('host'); ui.linkErr = ''; ui.linkStep = 'nbHost'; render(); try { await L2.start('Host'); } catch (e) { fail(e); } });
+    on('beGuest', async () => { const L2 = netStart('guest'); ui.linkErr = ''; ui.linkStep = 'nbJoin'; render(); try { await L2.start(); } catch (e) { fail(e); } });
+    app.querySelectorAll('[data-ep]').forEach((el) => el.addEventListener('click', async () => { ui.linkBusy = true; ui.linkErr = ''; render(); try { await net.link.connectTo(el.dataset.ep, 'Guest'); } catch (e) { fail(e); } }));
+  }
   const useCode = async (code) => {
     stopScan();
     ui.linkBusy = true; ui.linkErr = ''; render();
@@ -2041,7 +2067,7 @@ function tileSquares(i) {
 }
 
 window.addEventListener('resize', () => { if (document.getElementById('board') && ui.screen !== 'reveal' && ui.screen !== 'editor') render(); });
-if ('serviceWorker' in navigator) {
+if ('serviceWorker' in navigator && !window.Capacitor) {
   // When an update has been downloaded and takes over, reload once so the new version shows straight away (not mid-race).
   const hadController = !!navigator.serviceWorker.controller;
   let reloaded = false;

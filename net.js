@@ -240,3 +240,63 @@ export async function keepAwake(on) {
     } else if (!on && lock) { await lock.release(); lock = null; }
   } catch { lock = null; }
 }
+
+// ---------- Android app: Nearby Connections ----------
+// In the Android app the phones find each other over Bluetooth and Wi-Fi Direct (Google Nearby Connections),
+// which works in airplane mode with no Wi-Fi network or hotspot. Same message format as the WebRTC link.
+const cap = () => window.Capacitor;
+export const hasNearby = () => !!(cap()?.isNativePlatform?.() || cap()?.platform === 'android') && typeof cap()?.nativePromise === 'function';
+const nb = (method, opts = {}) => cap().nativePromise('Nearby', method, opts);
+
+export class NearbyLink extends Link {
+  constructor(role) {
+    super(role);
+    this.found = new Map();
+    this.onfound = () => {};
+    this.onerror = () => {};
+    this.subs = [];
+    const on = (ev, fn) => this.subs.push(cap().nativeCallback('Nearby', 'addListener', { eventName: ev }, (data) => fn(data || {})));
+    on('found', (d) => { if (d.id) { this.found.set(d.id, String(d.name || 'Phone')); this.onfound(); } });
+    on('lost', (d) => { this.found.delete(d.id); this.onfound(); });
+    on('connected', () => {
+      this.open = true;
+      this.lastHeard = Date.now();
+      clearInterval(this.timer);
+      this.timer = setInterval(() => {
+        if (!this.open) return;
+        if (Date.now() - this.lastHeard > 20000) { this._down(); return; }
+        this._raw({ t: 'ping' });
+      }, 4000);
+      this.onstatus('open');
+    });
+    on('disconnected', () => this._down());
+    on('message', (d) => { if (typeof d.data === 'string') this._recv(d.data); });
+    on('error', (d) => this.onerror(String(d.message || 'Connection problem')));
+  }
+  _down() {
+    const was = this.open;
+    this.open = false;
+    clearInterval(this.timer);
+    if (was) this.onstatus('closed');
+  }
+  async start(name) {
+    await nb('ensurePermissions');
+    if (this.role === 'host') await nb('host', { name });
+    else await nb('join');
+  }
+  async connectTo(id, name) { await nb('connect', { id, name }); }
+  _raw(obj) {
+    if (!this.open) return false;
+    nb('send', { data: JSON.stringify(obj) }).catch(() => {});
+    return true;
+  }
+  close(quiet = false) {
+    const was = this.open;
+    this.open = false;
+    clearInterval(this.timer);
+    nb('stop').catch(() => {});
+    for (const id of this.subs) { try { cap().nativeCallback('Nearby', 'removeListener', { callbackId: id, eventName: '' }, () => {}); } catch {} }
+    this.subs = [];
+    if (was && !quiet) this.onstatus('closed');
+  }
+}
