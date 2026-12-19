@@ -608,10 +608,24 @@ function stopScan() { if (ui.scan) { ui.scan.stop(); ui.scan = null; } }
 // ---------------- Screens ----------------
 function go(screen, extra = {}) { if (ui.scan) stopScan(); ui = { screen, ...extra }; render(); window.scrollTo(0, 0); }
 
+// Race screens turn the phone sideways (slim card tray layout); menus and setup stay upright.
+const MENU_SCREENS = ['home', 'setup', 'rules', 'settings', 'courses', 'editor', 'tourFinal', 'link'];
+let lockedTo = null;
+function setOrientation(inGame) {
+  document.documentElement.classList.toggle('ingame', inGame);
+  const want = inGame ? 'landscape' : 'portrait';
+  const o = screen.orientation;
+  if (lockedTo === want || !o || !o.lock) return;
+  lockedTo = want;
+  // Only works in the installed app (or full screen); in a browser tab the phone just follows how it's held.
+  o.lock(want).catch(() => { lockedTo = null; });
+}
+
 function render() { renderScreen(); netAfterRender(); }
 function renderScreen() {
   const s = ui.screen;
   ttOnly = null;
+  setOrientation(!!g && !MENU_SCREENS.includes(s));
   if (s === 'home') return renderHome();
   if (s === 'setup') return renderSetup();
   if (s === 'rules') return renderRules();
@@ -1341,7 +1355,7 @@ function renderEnergy() {
       <div class="hand">${rs.map((r) => `<div class="cardcap">${ecard(r.played, 'disabled', false, false, artFor(r, r.played))}<small>${RIDER_NAME[r.type]}</small></div>`).join('')}</div>
       <button class="btn" id="done">${netGame() ? 'Lock in' : 'Lock in and hide'}</button>`;
   } else if (!active || active.played != null) {
-    body = `<div class="ptitle">Choose a rider to draw for</div>
+    body = `<div class="ptitle"><span class="long">Choose a rider to draw for</span><span class="short">Pick a rider</span></div>
       <div class="riderpick">${rs.map((r) => `<button class="ridercard ${r.played != null ? 'done' : ''}" data-rider="${r.id}" ${r.played != null ? 'disabled' : ''}>
         <svg viewBox="-16 -34 32 36" width="40" aria-hidden="true">${cyclist(0, 0, colorHex(t.color))}</svg>
         <b>${RIDER_NAME[r.type]}${r.played != null ? ' ✓' : ''}</b><small>${RIDER_DESC[r.type]}<br>${deckInfo(r)}<br>Draws ${E.drawCount(g, r)}${r.crashed ? '<br><b class="bad">Crashed: -2 this round</b>' : ''}</small></button>`).join('')}</div>
@@ -1359,7 +1373,7 @@ function renderEnergy() {
       const toGo = g.track.finish - pm.pos;
       preview = `Moves ${v}${notes.length ? ` (${notes.join(', ')})` : ''}, ${toGo > 0 ? `${toGo} to the line` : 'over the line!'} if the road is clear`;
     }
-    body = `<div class="drow"><span class="ptitle">${RIDER_NAME[active.type]}: keep one</span><span class="hint">${deckInfo(active)}</span></div>
+    body = `<div class="drow"><span class="ptitle">${RIDER_NAME[active.type]}<span class="long">: keep one</span></span><span class="hint">${deckInfo(active)}</span></div>
       <div class="hand">${hand.map((c, i) => ecard(c, `data-card="${i}"`, sel === i, false, artFor(active, c))).join('')}</div>
       <div class="preview">${preview}</div>
       <button class="btn" id="keep" ${sel == null ? 'disabled' : ''}>Keep this card</button>`;
