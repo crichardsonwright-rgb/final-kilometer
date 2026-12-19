@@ -126,9 +126,22 @@ public class NearbyPlugin extends Plugin {
         String name = call.getString("name", "Host");
         c().stopAllEndpoints();
         c().stopDiscovery();
-        c().startAdvertising(name, SERVICE_ID, lifecycle, new AdvertisingOptions.Builder().setStrategy(STRATEGY).build())
+        advertise(call, name, 0);
+    }
+
+    // Some phones refuse the normal advert, so fall back to a plainer one (Bluetooth Low Energy only), then
+    // to an advert without switching to faster Wi-Fi later. The joining phone finds all of them.
+    private void advertise(PluginCall call, String name, int attempt) {
+        AdvertisingOptions.Builder b = new AdvertisingOptions.Builder().setStrategy(STRATEGY);
+        if (attempt == 1) b.setLowPower(true);
+        if (attempt == 2) b.setDisruptiveUpgrade(false);
+        c().stopAdvertising();
+        c().startAdvertising(name, SERVICE_ID, lifecycle, b.build())
             .addOnSuccessListener(v -> call.resolve())
-            .addOnFailureListener(e -> call.reject("Couldn't start hosting (" + e.getMessage() + "). Check Bluetooth, Wi-Fi and Location are switched on, then try again."));
+            .addOnFailureListener(e -> {
+                if (attempt < 2) { advertise(call, name, attempt + 1); return; }
+                call.reject("Couldn't start hosting (" + e.getMessage() + "). Try switching Bluetooth off and on again, or let the other phone host.");
+            });
     }
 
     @PluginMethod
