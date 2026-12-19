@@ -106,7 +106,8 @@ function stepG(g, u) {
   return { x: g.x + (Math.sin(g.h + a * u) - Math.sin(g.h)) / a, y: g.y - (Math.cos(g.h + a * u) - Math.cos(g.h)) / a, h: g.h + a * u };
 }
 function onSq(g, u, off = 0) { const q = stepG(g, u * (g.len || 1)); return { x: q.x - Math.sin(q.h) * off, y: q.y + Math.cos(q.h) * off, h: q.h }; }
-const sqWidth = (q) => (q.split ? 1.9 : q.narrow ? 0.62 : q.lanes >= 3 ? 1.45 : 1);
+// Single-lane cobbles are drawn narrow like the tiles; two-lane cobbles are full width.
+const sqWidth = (q) => (q.split ? 1.9 : q.narrow || (q.t === 'cobble' && q.lanes === 1) ? 0.62 : q.lanes >= 3 ? 1.45 : 1);
 // Roundabout split lanes: the inner lane cuts the corner in front of the island, the outer lane goes round it.
 const RA_W = 0.56;
 function raCell(track, p, lane) {
@@ -328,7 +329,7 @@ export function routeMap(track, riders = [], opts = {}) {
       s += `<ellipse cx="${f(m.x)}" cy="${f(m.y)}" rx="5" ry="3" fill="#8cc3d8" opacity=".75"/>`;
     } else if (q.hazard && q.w !== 'wet') s += `<polygon points="${poly(g, sqWidth(q) - 0.12)}" fill="none" stroke="${PAL.sun}" stroke-width="3"/>`;
     if (clashSet != null && g.ti === clashSet) s += `<polygon points="${poly(g, sqWidth(q) + 0.2)}" fill="rgba(198,40,40,.35)" stroke="#c62828" stroke-width="3"/>`;
-    if (q.t === 'cobble') for (let k = 0; k < 7; k++) { const c = pt(g, 0.1 + rand() * 0.8, (rand() - 0.5) * 0.8); s += `<circle cx="${f(c.x)}" cy="${f(c.y)}" r="1.6" fill="${PAL.paper}" opacity=".5"/>`; }
+    if (q.t === 'cobble') for (let k = 0; k < 7; k++) { const c = pt(g, 0.1 + rand() * 0.8, (rand() - 0.5) * 0.8 * sqWidth(q)); s += `<circle cx="${f(c.x)}" cy="${f(c.y)}" r="1.6" fill="${PAL.paper}" opacity=".5"/>`; }
   });
   // lane dividers, square edges and piece joints
   geom.forEach((g, p) => {
