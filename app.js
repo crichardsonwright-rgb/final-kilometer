@@ -221,12 +221,51 @@ function placeTokens(positions, focus) {
 }
 
 // Game screens: header + strip + map filling the screen + a card drawer at the bottom.
-function stage(head, drawer, { open = true } = {}) {
-  return `<div class="stage">${head}${boardHtml()}<div class="drawer ${open ? '' : 'min'}" id="drawer"><button class="grab" id="grab" aria-label="Show or hide the drawer"><i></i></button><div class="dcontent">${drawer}</div></div></div>`;
+// pack: a human team id, to show the (i) pack check button in the drawer corner.
+function stage(head, drawer, { open = true, pack = null } = {}) {
+  return `<div class="stage">${head}${boardHtml()}<div class="drawer ${open ? '' : 'min'}" id="drawer"><button class="grab" id="grab" aria-label="Show or hide the drawer"><i></i></button>${pack ? `<button class="infobtn" id="packBtn" aria-label="Pack check: cards left for each rider">i</button>` : ''}<div class="dcontent">${drawer}</div></div></div>`;
 }
-function bindStage(redraw) {
+function bindStage(redraw, packTeam = null) {
   const gr = document.getElementById('grab');
   if (gr) gr.onclick = () => { document.getElementById('drawer').classList.toggle('min'); redraw(); };
+  const pb = document.getElementById('packBtn');
+  if (pb && packTeam) pb.onclick = () => showPack(packTeam, ui.activeRider && ui.activeRider.endsWith('-S') ? 'S' : 'R');
+}
+
+// Pack check: for each of the team's riders, every card the pack started the stage with
+// (after specialist swaps) and how many are still to come. Shown as mini cards with dots.
+function showPack(teamId, type = 'R') {
+  const t = g.teams.find((x) => x.id === teamId && x.kind === 'human');
+  if (!t) return;
+  const rs = t.riders.map((id) => g.riders[id]).filter((r) => r && r.deck);
+  let cur = rs.find((r) => r.type === type) || rs[0];
+  if (!cur) return;
+  const m = document.createElement('div');
+  m.className = 'modal';
+  const body = () => {
+    const p = E.packCount(cur);
+    const a = E.ARCHETYPES[cur.type].find((x) => x.id === cur.arch);
+    const total = p.rows.reduce((s, x) => s + x.start, 0);
+    const left = p.rows.reduce((s, x) => s + x.left, 0);
+    const pips = (x) => Array.from({ length: x.start }, (_, i) => `<i class="${i < x.left ? 'on' : ''}"></i>`).join('');
+    return `<div class="sheet packsheet"><button class="packx" data-a="close" aria-label="Close">✕</button>
+      <h2 class="ptitle">${RIDER_NAME[cur.type]}'s pack</h2>
+      <p class="hint">${a && a.id !== 'std' ? `${esc(a.name)} · ` : ''}${left} of ${total} energy cards left</p>
+      ${rs.length > 1 ? `<div class="chips">${rs.map((r) => `<button class="chip ${r === cur ? 'sel' : ''}" data-pr="${r.type === 'S' ? 'S' : 'R'}">${RIDER_NAME[r.type]}</button>`).join('')}</div>` : ''}
+      <div class="packgrid">${p.rows.map((x) => `<div class="pk ${x.left ? '' : 'out'}">${ecard(x.card, 'disabled tabindex="-1"', false, true)}<div class="pips">${pips(x)}</div><em>${x.left} of ${x.start}</em></div>`).join('')}
+        <div class="pk">${ecard('F', 'disabled tabindex="-1"', false, true)}<div class="pips tiredn">${p.tired}</div><em>tired${p.startTired ? `<br>(${p.startTired} at start)` : ''}</em></div></div>
+      <p class="hint">● still in the deck, recycled pile or hand &nbsp;○ played</p></div>`;
+  };
+  const paint = () => { m.innerHTML = body(); };
+  m.addEventListener('click', (e) => {
+    const pr = e.target.closest('[data-pr]');
+    if (pr) { cur = rs.find((r) => r.type === (pr.dataset.pr === 'S' ? 'S' : 'R')) || cur; paint(); return; }
+    if (e.target === m || e.target.closest('[data-a="close"]')) m.remove();
+  });
+  paint();
+  document.querySelectorAll('.modal.pack').forEach((x) => x.remove());
+  m.classList.add('pack');
+  document.body.appendChild(m);
 }
 
 function header(title, sub = '') {
@@ -1326,10 +1365,10 @@ function renderEnergy() {
       <button class="btn" id="keep" ${sel == null ? 'disabled' : ''}>Keep this card</button>`;
     boardOpts = { focus: active.id, ghost, focusPos: ghost?.pos ?? active.pos };
   }
-  app.innerHTML = stage(header(t.name, `ROUND ${g.round}`), body);
+  app.innerHTML = stage(header(t.name, `ROUND ${g.round}`), body, { pack: t.id });
   bindMenu();
   const draw = () => drawBoard(boardOpts);
-  bindStage(draw);
+  bindStage(draw, t.id);
   draw();
   app.querySelectorAll('[data-rider]').forEach((el) => el.addEventListener('click', () => {
     ui.activeRider = el.dataset.rider; ui.sel = null;
@@ -1413,6 +1452,16 @@ function renderRefresh() {
 }
 
 function renderReadyToReveal() {
+  if (E.humansHome(g)) {
+    app.innerHTML = stage(header(g.track.name, `ROUND ${g.round}`), `<div class="ptitle">All your riders are home</div><p class="hint">The bots ride the rest of the way on their own.</p>
+      <button class="btn" id="sim">Ride the bots to the line</button>`);
+    bindMenu();
+    const draw = () => drawBoard({});
+    bindStage(draw);
+    draw();
+    document.getElementById('sim').onclick = rideBotsHome;
+    return;
+  }
   if (g.tt) {
     ttOnly = '-';
     app.innerHTML = stage(header(g.track.name, `ROUND ${g.round}`), `<div class="ptitle">Everyone has ridden round ${g.round}</div><p class="hint">Put the phone where everyone can see it. Nobody's riders are shown in a time trial.</p>
@@ -1440,6 +1489,8 @@ function renderReadyToReveal() {
   };
 }
 
+function rideBotsHome() { ui.anim = null; E.simulateRest(g); save(); go('game'); }
+
 async function renderReveal() {
   const { ev, before, round } = ui;
   if (ui.ttTeam) ttOnly = ui.ttTeam;
@@ -1464,13 +1515,14 @@ async function renderReveal() {
   nextBtn.onclick = () => { ui.anim = null; go('game'); };
   if (g.tourMode && g.phase === 'over') nextBtn.textContent = 'Stage results';
   if (ui.ttTeam) nextBtn.textContent = 'Hide my riders';
+  else if (g.phase !== 'over' && E.humansHome(g)) { nextBtn.textContent = 'Ride the bots to the line'; nextBtn.onclick = rideBotsHome; }
   await wait(500);
   for (const e of ev) {
     if (ui.anim !== token) return;
     if (e.type === 'note') log(e.text === 'recover' ? `💪 ${tokenHtml(g.riders[e.rider])}${esc(riderLabel(g.riders[e.rider]))} recovers: one fatigue card thrown away` : `📣 ${esc(e.text)}`);
     if (e.type === 'token') log(`${e.side === 'sprint' ? '🟢 Sprint' : '⛰️ Mountain'} points: ${tokenHtml(g.riders[e.rider])}${esc(riderLabel(g.riders[e.rider]))} +${e.v}`);
-    if (e.type === 'crossed') log(`🏁 ${e.place}. ${tokenHtml(g.riders[e.rider])}${esc(riderLabel(g.riders[e.rider]))} finishes, ${E.formatTime(e.time)}`);
-    if (e.type === 'stageEnd') log('<b>Everyone is home. Stage over!</b>');
+    if (e.type === 'crossed') log(`🏁 ${e.place}. ${tokenHtml(g.riders[e.rider])}${esc(riderLabel(g.riders[e.rider]))} finishes${e.time != null ? `, ${E.formatTime(e.time)}` : ''}`);
+    if (e.type === 'stageEnd') log(`<b>Everyone is home. ${g.tourMode || g.timed ? 'Stage' : 'Race'} over!</b>`);
     if (e.type === 'move') {
       const r = g.riders[e.rider];
       if (!skip && e.trail) await animateMove(pos, r.id, e, () => skip || ui.anim !== token);
@@ -1532,15 +1584,21 @@ function posFinal() {
   return Object.fromEntries(Object.values(g.riders).map((r) => [r.id, { pos: r.pos, lane: r.lane, crashed: r.crashed }]));
 }
 
+// Single races: when the rider crossed (old saves ended at the first crossing, so riders may still be short).
+function resultNote(r, fin) {
+  if (!r.done) return r.pos >= fin ? `+${r.pos - fin + 1} past the line` : `${fin - r.pos} short`;
+  return r.finishPos >= fin ? `round ${r.finRound}, +${r.finishPos - fin + 1} past the line` : `round ${r.finRound}, ${fin - r.finishPos} short`;
+}
+
 function renderResults() {
   const ranked = g.result.map((id) => g.riders[id]);
   const fin = g.track.finish;
   const podium = [1, 0, 2].map((i) => ranked[i]).map((r, k) => r ? `<div class="pod p${[2, 1, 3][k]}"><svg viewBox="-16 -34 32 36" width="38" aria-hidden="true">${cyclist(0, 0, colorHex(E.team(g, r.team).color))}</svg><div class="step">${[2, 1, 3][k]}</div></div>` : '').join('');
   app.innerHTML = `${header(g.track.name, 'RESULTS')}
     <div class="wintitle">${esc(E.team(g, ranked[0].team).name)} wins!</div>
-    <div class="winsub">${RIDER_NAME[ranked[0].type].toUpperCase()} · ROUND ${g.round}</div>
+    <div class="winsub">${RIDER_NAME[ranked[0].type].toUpperCase()} · ROUND ${ranked[0].finRound ?? g.round}</div>
     <div class="podium">${podium}</div>
-    <ol class="results">${ranked.map((r) => `<li>${tokenHtml(r)}${esc(riderLabel(r))} <small class="hint">${g.timed ? E.formatTime(r.stageTime) : r.pos >= fin ? `+${r.pos - fin + 1} past the line` : `${fin - r.pos} short`}</small></li>`).join('')}</ol>
+    <ol class="results">${ranked.map((r) => `<li>${tokenHtml(r)}${esc(riderLabel(r))} <small class="hint">${g.timed ? E.formatTime(r.stageTime) : resultNote(r, fin)}</small></li>`).join('')}</ol>
     ${guestNet() ? '<p class="hint">The host can start a rematch.</p>' : '<button class="btn" id="again">Rematch</button>'}
     <button class="btn secondary" id="home">Main menu</button>
     ${boardHtml({ maxH: '46vh' })}`;
@@ -1650,7 +1708,7 @@ function renderRules() {
   <h3>4. Fatigue</h3>
   <p>Any rider with an empty square directly in front of them takes a fatigue card (value 2) into their recycled pile. Leading the race is tiring! Hide in the pack and pounce at the end.</p>
   <h3>Winning</h3>
-  <p>At the end of the round in which someone crosses the line, the rider furthest past the line wins. Ties go to the right-hand lane.</p>
+  <p>At the end of the round in which someone crosses the line, the rider furthest past the line wins. Ties go to the right-hand lane. The race goes on until every rider is over the line: riders who cross in the same round are placed by how far past the line they are. Once all your riders are home, the bots ride the rest of the way on their own.</p>
   <h3>Computer teams</h3>
   <p>The <b>Peloton</b> moves both riders the same amount from one shared deck, and sometimes attacks (front rider 2, back rider 9). The <b>Powerhouse</b> team flips a card for each rider. Neither team takes fatigue. With two players, add the Peloton to make the race busier.</p>
   <h3>Weather (optional)</h3>

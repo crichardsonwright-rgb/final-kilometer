@@ -152,6 +152,23 @@ div.trackopt { cursor: pointer; }
 .modal { position: fixed; inset: 0; background: rgba(34,48,63,.55); z-index: 50; display: flex; align-items: flex-end; justify-content: center; }
 .modal .sheet { background: var(--paper); width: 100%; max-width: 640px; max-height: 88dvh; overflow-y: auto; border-radius: 16px 16px 0 0; border-top: 3px double var(--ink); padding: 16px; }
 
+/* Pack check */
+.drawer { position: relative; }
+.infobtn { position: absolute; top: 2px; right: 10px; width: 24px; height: 24px; border-radius: 50%; border: 2px solid var(--ink); background: var(--paper2); color: var(--ink); font: italic 700 15px/1 Georgia, serif; padding: 0; display: grid; place-items: center; z-index: 2; }
+.packsheet { position: relative; }
+.packx { position: absolute; top: 12px; right: 12px; width: 36px; height: 36px; border-radius: 50%; border: 2px solid var(--ink); background: var(--paper2); font: 700 17px var(--body, inherit); color: var(--ink); }
+.packsheet .ptitle { margin-right: 44px; }
+.packsheet .chips .chip { flex: none; padding: 6px 14px; }
+.packgrid { display: flex; flex-wrap: wrap; gap: 10px 8px; margin: 8px 0 4px; }
+.pk { width: 48px; text-align: center; }
+.pk .ecard { margin: 0 auto; }
+.pk.out .ecard { opacity: .35; }
+.pk .pips { margin-top: 6px; line-height: 1; min-height: 10px; }
+.pk .pips i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--ink); margin: 1px; }
+.pk .pips i.on { background: var(--green); border-color: var(--green); }
+.pk .pips.tiredn { font-weight: 700; font-size: 14px; }
+.pk em { display: block; font-style: normal; font-size: 11px; font-weight: 700; margin-top: 3px; line-height: 1.2; }
+
 /* Course builder */
 .tiles { display: flex; flex-direction: column; gap: 6px; }
 .tile { display: flex; align-items: center; gap: 6px; background: var(--paper2); border: 2px solid var(--ink); border-radius: 5px; padding: 6px; flex-wrap: nowrap; }
@@ -329,6 +346,8 @@ input[type=search] { width: 100%; font: inherit; font-size: 16px; padding: 10px 
 .scrow .tm input { width: 50%; }
 .scrow .tm i { font-style: normal; }
 .scrow.head .tm { display: block; }
+.pk .ecard.sm small { display: block; font-size: 8px; bottom: 1px; letter-spacing: 0; color: var(--down); }
+.pk .ecard.f.sm small { display: none; }
 
 /* Two phones */
 .netlink p { margin: 8px 4px; }

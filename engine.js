@@ -842,6 +842,20 @@ export const ARCHETYPES = {
     { id: 'cobbles', name: 'Cobbles sprinter', blurb: 'A 4 and two 9s are swapped for a nimble 5 and two nimble 9s.', remove: [4, 9, 9], add: ['N5', 'N9', 'N9'] },
   ],
 };
+// Pack check for a human rider: every energy card the rider owns this stage (played ones included,
+// since they only leave the pack when played) against those still to come in deck, recycled pile and hand.
+export function packCount(r) {
+  const live = [...r.deck, ...r.recycle, ...(r.hand || [])];
+  const left = {};
+  for (const c of live) if (c !== 'F') left[c] = (left[c] || 0) + 1;
+  const start = {};
+  for (const c of [...live, ...(r.used || [])]) if (c !== 'F') start[c] = (start[c] || 0) + 1;
+  const rows = Object.keys(start).map((k) => {
+    const card = /^\d+$/.test(k) ? +k : k;
+    return { card, start: start[k], left: left[k] || 0 };
+  }).sort((a, b) => cardValue(a.card) - cardValue(b.card) || cardPowers(a.card).length - cardPowers(b.card).length || String(a.card).localeCompare(String(b.card)));
+  return { rows, tired: live.filter((c) => c === 'F').length, startTired: r.startTired || 0 };
+}
 export const archetypeCopies = (players) => (players >= 4 ? 2 : 1);
 
 export function buildDeck(type, archetypeId = 'std') {
@@ -870,9 +884,11 @@ export function newGame(opts, rng = Math.random) {
   const riders = {};
   const used = new Set(opts.players.map((p) => p.color));
   const spare = COLORS.filter((c) => !used.has(c.id));
-  const mkRider = (team, type, deck) => {
+  const mkRider = (team, type, deck, arch) => {
     const id = `${team.id}-${type}`;
     riders[id] = { id, team: team.id, type, pos: -1, lane: -1, deck, recycle: [], hand: null, played: null, crashed: false };
+    // Human riders remember their specialist and the tired cards they started with, for the pack check.
+    if (arch !== undefined) Object.assign(riders[id], { arch: arch || 'std', startTired: deck.filter((c) => c === 'F').length });
     team.riders.push(id);
   };
   opts.players.forEach((p, i) => {
@@ -880,8 +896,8 @@ export function newGame(opts, rng = Math.random) {
     teams.push(team);
     const fat = Array(opts.startFatigue || 0).fill('F');
     const carry = opts.carry || {};
-    mkRider(team, 'R', shuffle(carry[`${team.id}-R`] || [...buildDeck('R', p.arch?.R), ...fat.slice(0, Math.ceil(fat.length / 2))], rng));
-    mkRider(team, 'S', shuffle(carry[`${team.id}-S`] || [...buildDeck('S', p.arch?.S), ...fat.slice(Math.ceil(fat.length / 2))], rng));
+    mkRider(team, 'R', shuffle(carry[`${team.id}-R`] || [...buildDeck('R', p.arch?.R), ...fat.slice(0, Math.ceil(fat.length / 2))], rng), p.arch?.R || 'std');
+    mkRider(team, 'S', shuffle(carry[`${team.id}-S`] || [...buildDeck('S', p.arch?.S), ...fat.slice(Math.ceil(fat.length / 2))], rng), p.arch?.S || 'std');
   });
   if (opts.peloton) {
     const c = spare.shift();
@@ -1138,17 +1154,24 @@ export function resolveRound(g, rng = Math.random) {
     }
   }
   for (const r of Object.values(g.riders)) { r.played = null; r.ttMoved = false; }
-  for (const r of crossedNow) { r.done = true; r.finishPos = r.pos; r.pos = -100; r.lane = -1; }
-  // Finish check.
-  const crossed = g.tourMode || g.timed ? (onTrack(g).length ? [] : crossedNow) : onTrack(g).filter((r) => r.pos >= g.track.finish);
-  if ((g.tourMode || g.timed) && crossed.length) {
+  // Single races: riders over the line are placed in order (furthest past the line first within a round)
+  // and leave the road; the race goes on until everyone is home.
+  if (!g.tourMode && !g.timed) {
+    crossedNow = ranking({ riders: Object.fromEntries(onTrack(g).filter((r) => r.pos >= g.track.finish).map((r) => [r.id, r])) });
+    g.finishOrder ||= [];
+    const first = !g.finishOrder.length;
+    for (const r of crossedNow) {
+      g.finishOrder.push(r.id);
+      ev.push({ type: 'crossed', rider: r.id, place: g.finishOrder.length, past: r.pos - g.track.finish + 1 });
+    }
+    if (first && crossedNow.length) ev.push({ type: 'finish', winner: crossedNow[0].id });
+  }
+  for (const r of crossedNow) { r.done = true; r.finishPos = r.pos; r.finRound = g.round; r.pos = -100; r.lane = -1; }
+  // Finish check: over once every rider is across the line.
+  if (crossedNow.length && !onTrack(g).length) {
     g.phase = 'over';
     g.result = g.tt ? ttResult(g) : g.finishOrder.slice();
     ev.push({ type: 'stageEnd', winner: g.result[0] });
-  } else if (crossed.length) {
-    g.phase = 'over';
-    g.result = ranking(g).map((r) => r.id);
-    ev.push({ type: 'finish', winner: g.result[0] });
   } else {
     startRound(g);
     const rf = g.track.refresh;
@@ -1162,6 +1185,29 @@ export function resolveRound(g, rng = Math.random) {
   }
   g.events = ev;
   g.log.push({ round: g.round - (g.phase === 'over' ? 0 : 1), ev });
+  return ev;
+}
+
+// True when no human rider is still racing (bots are left to ride to the line).
+export function humansHome(g) {
+  return humanTeams(g).length > 0 && humanTeams(g).every((t) => activeRiders(g, t).length === 0);
+}
+
+// Once every human rider is home, ride the bots' remaining rounds straight to the end of the race.
+export function simulateRest(g, rng = Math.random) {
+  const ev = [];
+  for (let n = 0; n < 500 && g.phase !== 'over'; n++) {
+    while (g.phase === 'refresh') applyRefresh(g, {}, rng);
+    if (g.phase === 'energy') skipFinishedTeams(g);
+    if (g.phase !== 'reveal') break;
+    ev.push(...resolveRound(g, rng));
+  }
+  if (g.phase !== 'over') {
+    // Safety net: a bot that can never reach the line is placed by how far it got.
+    for (const r of ranking(g).filter((x) => !x.done)) { g.finishOrder.push(r.id); r.done = true; r.finishPos = r.pos; r.finRound = g.round; r.stageTime ??= ((r.minutes || 0) + 1) * 60; r.pos = -100; r.lane = -1; }
+    g.phase = 'over';
+    g.result = g.tt ? ttResult(g) : g.finishOrder.slice();
+  }
   return ev;
 }
 
