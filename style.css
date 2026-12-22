@@ -361,6 +361,11 @@ input[type=search] { width: 100%; font: inherit; font-size: 16px; padding: 10px 
 @keyframes spin { to { transform: rotate(360deg); } }
 .qrbox { display: flex; justify-content: center; margin: 12px 0; }
 .qrbox svg { max-width: 82vw; height: auto; border: 2px solid var(--ink); border-radius: 6px; }
+.gamecode { margin: 12px 0; padding: 14px 8px; border: 2px solid var(--ink); border-radius: 6px; background: var(--paper2); font-size: 44px; font-weight: 700; letter-spacing: 0.08em; text-align: center; user-select: all; }
+.joinrow { align-items: stretch; margin: 12px 8px 18px 4px; }
+.joinrow input { flex: 1; min-width: 0; padding: 10px 12px; border: 2px solid var(--ink); border-radius: 6px; background: var(--paper2); color: var(--ink); font: inherit; font-size: 20px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
+.joinrow input::placeholder { font-weight: 400; letter-spacing: 0; text-transform: none; }
+.joinrow .btn { flex: 0 0 104px; margin: 0; }
 .cam { display: block; width: 100%; max-height: 52vh; object-fit: cover; background: var(--ink); border-radius: 6px; margin: 8px 0; }
 .paste { margin: 10px 4px; font-size: 14px; }
 .paste summary { cursor: pointer; color: var(--muted); }
