@@ -1499,7 +1499,7 @@ function renderEnergy() {
     body = `<div class="ptitle">Cards chosen</div>
       <div class="hand">${rs.map((r) => `<div class="cardcap">${ecard(r.played, 'disabled', false, false, artFor(r, r.played))}<small>${RIDER_NAME[r.type]}</small></div>`).join('')}</div>
       <button class="btn" id="done">${netGame() ? 'Lock in' : 'Lock in and hide'}</button>`;
-  } else if (!active || active.played != null) {
+  } else if (!active || active.played != null || !active.hand) { // online, the hand arrives a moment after the tap
     body = `<div class="ptitle"><span class="long">Choose a rider to draw for</span><span class="short">Pick a rider</span></div>
       <div class="riderpick">${rs.map((r) => `<button class="ridercard ${r.played != null ? 'done' : ''}" data-rider="${r.id}" ${r.played != null ? 'disabled' : ''}>
         <svg viewBox="-15 -15 30 30" width="36" aria-hidden="true">${riderBadge(0, 0, colorHex(t.color), { letter: r.type })}</svg>
