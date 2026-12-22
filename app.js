@@ -274,9 +274,10 @@ function showPack(teamId, type = 'R') {
 }
 
 function header(title, sub = '') {
-  return `<header class="bar"><h1>${esc(title)}</h1><span class="sub">${esc(sub)}</span><button class="menubtn" id="menuBtn" aria-label="Menu"><i></i></button></header>`;
+  return `<header class="bar"><h1>${esc(title)}</h1><span class="sub">${esc(sub)}${netGame() && g.phase === 'energy' && ui.screen === 'game' ? '<b class="clock" id="clock" role="timer"></b>' : ''}</span><button class="menubtn" id="menuBtn" aria-label="Menu"><i></i></button></header>`;
 }
 function bindMenu() {
+  clockShow();
   const b = document.getElementById('menuBtn');
   if (b) b.onclick = openMenu;
 }
@@ -461,6 +462,92 @@ function hostApply(teamId, cmd, a) {
   return hostShow;
 }
 
+// ---- The time limit for choosing cards ----
+// Each player has two minutes to choose, both at once. The host keeps the time. It starts when both phones have
+// finished watching the last round (or shortly after the first one has) and stops while the phones are out of
+// touch, so a lost signal never costs anyone their choice. When it runs out, a card tapped but not yet kept is
+// played, and anything else is picked at random from the rider's hand.
+const PICK_TIME = 120000;
+const START_WAIT = 45000; // longest wait for the other phone to finish watching
+const PICK_GRACE = 3000; // for the guest's last tap to arrive
+const netClock = { key: null, left: null, run: false, at: 0, ready: {}, first: 0, said: null, sent: null };
+const clockKey = () => (g && g.phase === 'energy' ? [tour?.idx ?? '', g.round, g.tt ? g.energyIdx : ''].join('/') : null);
+// Quiet for longer than a heartbeat or so: stop the clock before the link itself is given up on.
+const clockUp = () => netUp() && Date.now() - net.link.lastHeard < 8000;
+const clockLeft = () => (netClock.left == null ? null : netClock.left - (netClock.run ? Date.now() - netClock.at : 0));
+const clockFresh = (key) => Object.assign(netClock, { key, left: null, run: false, at: Date.now(), ready: {}, first: 0, said: null, sent: null });
+const pickers = () => (g.tt ? [E.humanTeams(g)[g.energyIdx]].filter(Boolean) : E.humanTeams(g).filter((t) => E.activeRiders(g, t).length));
+function clockSend() { if (netUp()) net.link.send({ t: 'clock', key: netClock.key, left: clockLeft(), run: netClock.run }); }
+function clockShow() {
+  const el = document.getElementById('clock');
+  if (!el) return;
+  const left = netClock.key === clockKey() ? clockLeft() : null;
+  const sec = left == null ? null : Math.max(0, Math.ceil(left / 1000));
+  const text = sec == null ? '' : `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+  if (el.textContent !== text) el.textContent = text;
+  el.classList.toggle('low', sec != null && sec <= 20);
+}
+// Plays for a team that has run out of time.
+function clockFill(teamId) {
+  const t = E.team(g, teamId);
+  const mine = mineTeam(teamId);
+  const auto = [];
+  for (const r of E.activeRiders(g, t)) {
+    if (r.played != null) continue;
+    const tapped = mine && r.hand && ui.activeRider === r.id && Number.isInteger(ui.sel) && ui.sel < r.hand.length ? ui.sel : null;
+    const hand = E.drawHand(g, r.id);
+    E.chooseCard(g, r.id, tapped ?? Math.floor(Math.random() * hand.length));
+    if (tapped == null) auto.push(r.id);
+  }
+  if (mine) { ui.sel = null; ui.activeRider = null; }
+  g.timedOut = { round: g.round, riders: [...(g.timedOut?.round === g.round ? g.timedOut.riders : []), ...auto] };
+  return hostApply(teamId, 'lock', {});
+}
+function clockTick() {
+  const key = netGame() ? clockKey() : null;
+  if (!key) { if (netClock.key) clockFresh(null); return; }
+  if (guestNet()) {
+    // Tell the host this player has finished watching the last round.
+    if (ui.screen === 'game' && netUp() && netClock.said !== key) { netClock.said = key; net.link.send({ t: 'ready', key }); }
+    // Out of touch: hold the countdown here too, and ask the host for the right time once it's back.
+    if (netClock.run && !clockUp()) Object.assign(netClock, { left: clockLeft(), run: false, held: true });
+    else if (netClock.held && clockUp()) { netClock.held = false; net.link.send({ t: 'hello' }); }
+    const left = netClock.key === key ? clockLeft() : null;
+    if (left != null && left <= 0 && netClock.run && netClock.sent !== key) {
+      netClock.sent = key;
+      const r = ui.activeRider ? g.riders[ui.activeRider] : null;
+      if (ui.screen === 'game' && r?.hand && Number.isInteger(ui.sel)) { const idx = ui.sel; ui.sel = null; ui.activeRider = null; act('choose', { rider: r.id, idx }); }
+    }
+    clockShow();
+    return;
+  }
+  const now = Date.now();
+  if (netClock.key !== key) clockFresh(key);
+  // This phone was asleep, or the other one is away: the time in between doesn't count.
+  const slept = now - (netClock.tick || now) > 4000;
+  if (slept && netClock.run) netClock.at += now - netClock.tick;
+  netClock.tick = now;
+  if (ui.screen === 'game') netClock.ready[E.humanTeams(g).find((t) => t.id !== g.netGuest)?.id] = true;
+  if (netClock.left == null) {
+    const who = pickers();
+    const n = who.filter((t) => netClock.ready[t.id] || g.netLocked?.[t.id]).length;
+    if (n && !netClock.first) netClock.first = now;
+    if (clockUp() && n && (n === who.length || now - netClock.first > START_WAIT)) { Object.assign(netClock, { left: PICK_TIME, at: now, run: true }); clockSend(); }
+  } else if (netClock.run !== clockUp()) {
+    // Pausing counts back to the last word from the other phone. Coming back leaves at least 20 seconds.
+    if (netClock.run) Object.assign(netClock, { left: Math.min(PICK_TIME, clockLeft() + Math.max(0, now - (net.link?.lastHeard || now))), run: false });
+    else Object.assign(netClock, { left: Math.max(20000, netClock.left), run: true, at: now });
+    clockSend();
+  } else if (slept) clockSend();
+  if (netClock.run && clockLeft() <= -PICK_GRACE) {
+    let shown = null;
+    for (const t of pickers()) if (clockKey() === key && !g.netLocked?.[t.id]) shown = clockFill(t.id) || shown;
+    if (shown) go(shown.screen, shown.extra); else if (ui.screen === 'game') render();
+  }
+  clockShow();
+}
+setInterval(clockTick, 500);
+
 // Redraw only when something this phone shows has changed, so a hand being looked at isn't reset.
 function viewKey() {
   if (!g) return 'none';
@@ -470,8 +557,10 @@ function viewKey() {
 function netOnMessage(m) {
   if (net.role === 'host') {
     if (m.t === 'hello') {
-      if (hostNet()) netPush(null); else net.link.send({ t: 'lobby' });
+      if (hostNet()) { netPush(null); if (netClock.left != null) clockSend(); } else net.link.send({ t: 'lobby' });
       if (ui.screen === 'link') render();
+    } else if (m.t === 'ready') {
+      if (hostNet() && m.key === clockKey()) { if (netClock.key !== m.key) clockFresh(m.key); netClock.ready[g.netGuest] = true; }
     } else if (m.t === 'cmd' && hostNet() && typeof m.cmd === 'string') {
       const k = viewKey();
       const shown = hostApply(g.netGuest, m.cmd, m.a || {});
@@ -490,6 +579,9 @@ function netOnMessage(m) {
     if (sh) { ui.anim = null; go(sh.screen, sh.extra || {}); return; }
     if (ui.screen === 'link') { go('game'); return; }
     if (ui.screen === 'game' && viewKey() !== k) render();
+  } else if (m.t === 'clock' && typeof m.key === 'string' && Number.isFinite(m.left)) {
+    Object.assign(netClock, { key: m.key, left: m.left, run: !!m.run, at: Date.now() });
+    clockShow();
   } else if (m.t === 'lobby') {
     const had = !!g;
     g = null; tour = null;
@@ -508,6 +600,7 @@ function netStart(role, code = null) {
     if (s === 'open') {
       stopScan();
       N.closeCamera();
+      netClock.said = null;
       if (net.role === 'guest') net.link.send({ t: 'hello' });
       else if (hostNet()) { netPush(null); if (ui.screen === 'link') { go('game'); return; } }
     }
@@ -1675,6 +1768,8 @@ async function renderReveal() {
   if (g.tourMode && g.phase === 'over') nextBtn.textContent = 'Stage results';
   if (ui.ttTeam) nextBtn.textContent = 'Hide my riders';
   else if (g.phase !== 'over' && E.humansHome(g)) { nextBtn.textContent = 'Ride the bots to the line'; nextBtn.onclick = rideBotsHome; }
+  const late = g.timedOut?.round === round ? g.timedOut.riders.filter((id) => !ui.ttTeam || g.riders[id].team === ui.ttTeam) : [];
+  if (late.length) log(`⏱ Time ran out. Card picked at random for ${late.map((id) => `${tokenHtml(g.riders[id])}${esc(riderLabel(g.riders[id]))}`).join(', ')}`);
   await wait(500);
   for (const e of ev) {
     if (ui.anim !== token) return;

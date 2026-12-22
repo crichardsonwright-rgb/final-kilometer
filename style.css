@@ -22,6 +22,8 @@ button { font: inherit; cursor: pointer; color: inherit; }
 header.bar { position: sticky; top: 0; z-index: 10; background: var(--paper); display: flex; align-items: center; gap: 10px; padding: 10px 0 7px; border-bottom: 2px solid var(--ink); margin-bottom: 8px; }
 header.bar h1 { font: 400 21px/1.1 var(--title); color: var(--red); margin: 0; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 header.bar .sub { font-size: 12px; font-weight: 700; letter-spacing: 2px; }
+header.bar .clock:not(:empty) { display: inline-block; min-width: 34px; margin-left: 10px; font-size: 15px; letter-spacing: 0.5px; font-variant-numeric: tabular-nums; }
+header.bar .clock.low { color: var(--red); }
 .menubtn { width: 40px; height: 36px; border: 0; background: none; position: relative; flex: none; }
 .menubtn i, .menubtn::before, .menubtn::after { content: ""; position: absolute; left: 8px; right: 8px; height: 3px; background: var(--ink); }
 .menubtn::before { top: 9px; } .menubtn i { top: 16px; } .menubtn::after { top: 23px; }
