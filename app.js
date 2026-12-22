@@ -314,19 +314,21 @@ const hostNet = () => !!(g && g.netGuest && net.role !== 'guest');
 const guestNet = () => !!(g && g.netGuest && net.role === 'guest');
 const netGame = () => hostNet() || guestNet();
 const netUp = () => !!net.link?.open;
+// Online, a phone that has stepped away for a moment still counts: what it misses is waiting when it's back.
+const netThere = () => netUp() || !!net.link?.canQueue;
 const mineTeam = (id) => (guestNet() ? id === g.netGuest : id !== g.netGuest);
 const netEnergyTeam = () => E.humanTeams(g).find((t) => mineTeam(t.id)) || E.humanTeams(g)[0];
 const NET_SCREENS = ['reveal', 'ttround', 'tourFinal', 'game'];
 
 // Called when a race starts on the host: Player 2 moves to the other phone if it's connected.
 function netAssign() {
-  if (net.role !== 'host' || !netUp()) return;
+  if (net.role !== 'host' || !netThere()) return;
   const hs = E.humanTeams(g);
   if (hs.length !== 2) return;
   g.netGuest = hs[1].id;
 }
 function netSetupNote(st) {
-  if (net.role !== 'host' || !netUp()) return '';
+  if (net.role !== 'host' || !netThere()) return '';
   return st.players.length === 2
     ? `<div class="box netnote">📱 <b>Two phones:</b> ${esc(st.players[1].name || 'Player 2')} plays on the other phone. ${esc(st.players[0].name || 'Player 1')} plays on this one.</div>`
     : `<p class="warn">📱 Two-phone play needs exactly 2 players. With ${st.players.length}, this race is pass-and-play on this phone.</p>`;
@@ -351,7 +353,7 @@ function recordStage() {
   g.recorded = true;
 }
 function netPush(show = null) {
-  if (!hostNet() || !netUp()) return;
+  if (!hostNet() || !netThere()) return;
   if (g.tourMode && g.phase === 'over' && !g.recorded && tour) { recordStage(); try { localStorage.setItem(SAVE_KEY, JSON.stringify(g)); } catch {} saveTour(); }
   const tr = tour ? { ...tour, carry: undefined } : null;
   net.link.send({ t: 'state', g: maskFor(g.netGuest), tour: tr, show, host: E.humanTeams(g).find((t) => t.id !== g.netGuest)?.name });
@@ -494,12 +496,15 @@ function netOnMessage(m) {
     if (ui.screen === 'link' || (had && ['game', 'reveal', 'ttround'].includes(ui.screen))) go('link', { note: had ? 'The host has left the race.' : '' });
   }
 }
-function netStart(role) {
+function netStart(role, code = null) {
   if (net.link) net.link.close(true);
   net.role = role;
-  net.link = new N.Link(role);
+  net.link = code ? new N.OnlineLink(role, code, onlineId()) : new N.Link(role);
+  const mine = net.link;
   net.link.onmessage = netOnMessage;
   net.link.onstatus = (s) => {
+    if (net.link !== mine) return;
+    if (s === 'relay' || s === 'full') { if (ui.screen === 'link' && !netUp()) render(); return; }
     if (s === 'open') {
       stopScan();
       N.closeCamera();
@@ -512,12 +517,64 @@ function netStart(role) {
 }
 function netStop() {
   netLobby();
+  if (net.link?.online) clearOnline();
   if (net.link) net.link.close(true);
   N.closeCamera();
   net.link = null;
   if (net.role === 'guest') { g = null; tour = null; }
   net.role = null;
 }
+
+// Online play: the game code is remembered, so a phone that closed the game can get back into the same race.
+const ONLINE_KEY = 'fk_online_v1';
+const ONLINE_DAYS = 30;
+const SITE = 'https://crichardsonwright-rgb.github.io/final-kilometer/';
+const joinLink = (code) => `${SITE}#join=${code}`;
+function onlineId() {
+  try {
+    let id = localStorage.getItem('fk_phone_id');
+    if (!id) { id = N.newGameCode() + N.newGameCode(); localStorage.setItem('fk_phone_id', id); }
+    return id;
+  } catch { return N.newGameCode() + N.newGameCode(); }
+}
+function loadOnline() {
+  try {
+    const o = JSON.parse(localStorage.getItem(ONLINE_KEY));
+    return o && (o.role === 'host' || o.role === 'guest') && N.readGameCode(o.code) && Date.now() - o.at < ONLINE_DAYS * 864e5 ? o : null;
+  } catch { return null; }
+}
+function clearOnline() { try { localStorage.removeItem(ONLINE_KEY); sessionStorage.removeItem(ONLINE_KEY); } catch {} }
+function startOnline(role, code) {
+  try { localStorage.setItem(ONLINE_KEY, JSON.stringify({ role, code, at: Date.now() })); sessionStorage.setItem(ONLINE_KEY, '1'); } catch {}
+  if (role === 'guest' && g) { save(); saveTour(); g = null; tour = null; } // a race on this phone stays saved
+  netStart(role, code);
+}
+// Carrying on with a saved online race: pick the link up again, or show the race to the other phone.
+function resumeNet() {
+  if (!hostNet()) return;
+  const o = loadOnline();
+  if (net.link) netPush(null);
+  else if (o?.role === 'host') startOnline('host', o.code);
+}
+// Opened from a join link, or reloaded in the middle of an online game.
+function onlineFromPage() {
+  const code = /^#join=/.test(location.hash) ? N.readGameCode(location.hash) : null;
+  if (code) {
+    history.replaceState(null, '', location.pathname + location.search);
+    if (net.link?.online && net.link.code === code) { go('link'); return; } // the host tapped their own link, or it was tapped twice
+    const o = loadOnline();
+    startOnline(o?.role === 'host' && o.code === code ? 'host' : 'guest', code);
+    go('link');
+    return;
+  }
+  let live = null;
+  try { live = sessionStorage.getItem(ONLINE_KEY); } catch {}
+  const o = live && !net.link ? loadOnline() : null;
+  if (!o) return;
+  startOnline(o.role, o.code);
+  if (o.role === 'guest') go('link');
+}
+window.addEventListener('hashchange', onlineFromPage);
 
 // A strip across the top when a two-phone race has lost its link, and the screen kept awake while racing.
 function netAfterRender() {
@@ -527,10 +584,10 @@ function netAfterRender() {
     bar = document.createElement('button');
     bar.id = 'netbar';
     bar.className = 'netbar';
-    bar.textContent = '📱 The other phone is not connected. Tap to reconnect.';
     bar.onclick = () => go('link');
     document.body.appendChild(bar);
-  } else if (!lost && bar) bar.remove();
+  } else if (!lost && bar) { bar.remove(); bar = null; }
+  if (bar) bar.textContent = net.link?.online ? '📱 Other phone not connected. It will reconnect by itself.' : '📱 The other phone is not connected. Tap to reconnect.';
   N.keepAwake(netGame() && netUp());
 }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') N.keepAwake(netGame() && netUp()); });
@@ -540,6 +597,7 @@ function renderLink() {
   const open = netUp();
   const step = ui.linkStep || 'start';
   const err = ui.linkErr ? `<p class="warn">${esc(ui.linkErr)}</p>` : '';
+  const L_on = !!L?.online;
   const tip = `<div class="box"><b>Both phones need to be on the same Wi-Fi.</b> No Wi-Fi? Turn on the hotspot on one phone and join it from the other. The game sends its moves straight between the phones, so no mobile data is used.</div>`;
   const pasteBox = `<details class="paste"><summary>Type or paste a code instead</summary><textarea id="pasteIn" rows="3" placeholder="FKL1|…"></textarea><button class="btn secondary" id="pasteGo">Use this code</button></details>`;
   let body = '';
@@ -555,6 +613,21 @@ function renderLink() {
         : guestNet() ? '<button class="btn" id="toRace">Back to the race</button>'
           : `<p class="netwait"><span class="spin" aria-hidden="true"></span>Waiting for ${esc(net.peer || 'the host')} to start the race…</p>`}
       <button class="btn secondary" id="unlink">Disconnect</button>`;
+  } else if (L_on) {
+    const spin = (t) => `<p class="netwait"><span class="spin" aria-hidden="true"></span>${t}</p>`;
+    const racing = netGame();
+    const waiting = !L.relayUp ? spin('Connecting to the internet relay…')
+      : racing ? spin('Waiting for the other phone to come back. The race carries on by itself when it does.')
+        : net.role === 'host' ? spin('Waiting for the other player to join…')
+          : L.full ? '<p class="warn">Two phones are already playing with this code. Ask the host for a new game code.</p>' : spin("Looking for the host. They need to have the game open.");
+    body = `<div class="ptitle">Game code</div>
+      <div class="gamecode">${N.showGameCode(L.code)}</div>
+      ${net.role === 'host' ? `<p>Send this to the other player. They tap the link, or open the game, tap <b>Two phones</b> and type the code.</p>
+        <button class="btn" id="shareCode">Send the join link</button><p class="hint" id="shareNote" role="status"></p>` : ''}
+      ${waiting}
+      ${!L.relayUp ? '<p class="hint" id="slowNote">Both phones need the internet, on mobile data or Wi-Fi. If this doesn\'t change within a minute, the Wi-Fi may be blocking it: try mobile data.</p>' : ''}
+      ${racing ? '<button class="btn secondary" id="toRace">Back to the race</button>' : ''}
+      <button class="btn secondary" id="unlink">${net.role === 'host' ? 'Close this online game' : 'Stop'}</button>`;
   } else if (step === 'hostCode' || step === 'guestCode') {
     const host = step === 'hostCode';
     body = `<div class="ptitle">${host ? 'Step 1 of 2' : 'Step 2 of 2'}</div>
@@ -571,8 +644,14 @@ function renderLink() {
       ${err}${pasteBox}<button class="btn secondary" id="cancel">Back</button>`;
   } else {
     body = `<p>Each player picks their cards on their own phone, at the same time. One phone sets up and runs the race; the other joins it.</p>
-      ${tip}${ui.note ? `<p class="hint">${esc(ui.note)}</p>` : ''}${err}
-      <button class="btn" id="beHost">Host: I'll set up the race</button>
+      ${ui.note ? `<p class="hint">${esc(ui.note)}</p>` : ''}${err}
+      <div class="ptitle">Online, from anywhere</div>
+      <p class="hint">Both phones need the internet, on Wi-Fi or mobile data.</p>
+      <button class="btn" id="onHost">Create a game and get a code</button>
+      <form class="row joinrow" id="joinForm"><input id="joinIn" aria-label="Game code" placeholder="Game code" value="${esc(ui.joinText || '')}" autocomplete="off" autocapitalize="characters" spellcheck="false" enterkeyhint="go"><button class="btn secondary" type="submit">Join</button></form>
+      <div class="ptitle">In the same place</div>
+      ${tip}
+      <button class="btn secondary" id="beHost">Host: show a code to scan</button>
       <button class="btn secondary" id="beGuest">Join: scan the host's code</button>`;
   }
   app.innerHTML = `${backHeader('Two phones')}<div class="wiz netlink">${body}</div>`;
@@ -580,6 +659,24 @@ function renderLink() {
   document.getElementById('backBtn').onclick = () => { stopScan(); go(guestNet() || hostNet() ? 'game' : 'home'); };
   const on = (id, fn) => { const el = document.getElementById(id); if (el) el.onclick = fn; };
   const fail = (e) => { ui.linkBusy = false; ui.linkErr = e?.message || String(e); render(); };
+  on('onHost', () => { startOnline('host', N.newGameCode()); render(); });
+  on('shareCode', async () => {
+    const url = joinLink(L.code);
+    const text = `Race me in The Final Kilometer! Game code ${N.showGameCode(L.code)}`;
+    const say = (t) => { const n = document.getElementById('shareNote'); if (n) n.textContent = t; };
+    if (navigator.share) { try { await navigator.share({ title: 'The Final Kilometer', text, url }); return; } catch (e) { if (e?.name === 'AbortError') return; } }
+    try { await navigator.clipboard.writeText(`${text}\n${url}`); say('Copied. Paste it into a message.'); } catch { say(url); }
+  });
+  const jf = document.getElementById('joinForm');
+  if (jf) jf.onsubmit = (e) => {
+    e.preventDefault();
+    const text = document.getElementById('joinIn').value;
+    const code = N.readGameCode(text);
+    if (!code) { ui.joinText = text; ui.linkErr = `That isn't a game code. Codes have ${N.CODE_LEN} letters and numbers, like K7M 4RX, and never use vowels, 0, 1 or L.`; render(); return; }
+    ui.linkErr = '';
+    startOnline('guest', code);
+    render();
+  };
   on('beHost', async () => {
     const L2 = netStart('host');
     ui.linkErr = '';
@@ -667,23 +764,27 @@ function renderHome() {
   const tr = live && saved.tourMode ? loadTour() : null;
   // A Grand Tour between stages (or with its final results not yet seen) is kept in its own save: offer it too.
   const between = !live || !saved.tourMode ? tourToResume(saved) : null;
+  const rejoin = !net.link && loadOnline()?.role === 'guest' ? loadOnline() : null;
   app.innerHTML = `<div class="home"><div class="hometitle">The Final<br>Kilometer</div><div class="homesub">A CYCLING RACE FOR 1 TO 4</div>
     <div class="homehero">${HERO()}</div>
+    ${rejoin ? `<button class="door cont" id="rejoin"><span><small>CONTINUE</small><b>Online game</b><small>Rejoin with code ${N.showGameCode(rejoin.code)}</small></span><i>›</i></button>` : ''}
     ${live ? `<button class="door cont" id="cont"><span><small>CONTINUE</small><b>${tr ? `Grand Tour · stage ${tr.idx + 1} of ${tr.opts.stages.length}` : 'Your race'}</b><small>Round ${saved.round || 1} · ${esc(saved.track.name)}</small></span><i>›</i></button>` : ''}
     ${between ? `<button class="door cont" id="contTour"><span><small>CONTINUE</small><b>${between.label}</b><small>${between.sub}</small></span><i>›</i></button>` : ''}
     <button class="door ${live || between ? '' : 'main'}" id="new"><span><b>New race</b><small>A single race or a Grand Tour</small></span><i>›</i></button>
-    <button class="door" id="two"><span><b>Two phones</b><small>${net.link?.open ? 'Connected to the other phone' : 'Each player picks cards on their own phone'}</small></span><i>›</i></button>
+    <button class="door" id="two"><span><b>Two phones</b><small>${net.link?.open ? 'Connected to the other phone' : net.link?.online ? `Online game ${N.showGameCode(net.link.code)} is open` : 'Play online with a code, or on the same Wi-Fi'}</small></span><i>›</i></button>
     <button class="door" id="work"><span><b>Course workshop</b><small>Build, generate and share courses</small></span><i>›</i></button>
     <div class="row homelinks"><button class="btn secondary" id="rules">How to play</button><button class="btn secondary" id="settings">Settings</button></div></div>`;
   document.getElementById('new').onclick = () => go('setup', { setup: loadSetup(), step: 0 });
   document.getElementById('work').onclick = () => go('courses', { setup: loadSetup() });
-  document.getElementById('two').onclick = () => go('link');
+  document.getElementById('two').onclick = () => { go('link'); if (net.role === 'guest' && netUp()) net.link.send({ t: 'hello' }); };
+  const rj = document.getElementById('rejoin');
+  if (rj) rj.onclick = () => { startOnline('guest', rejoin.code); go('link'); };
   document.getElementById('rules').onclick = showRules;
   document.getElementById('settings').onclick = () => go('settings');
   const c = document.getElementById('cont');
-  if (c) c.onclick = () => { g = saved; tour = saved.tourMode ? loadTour() : null; go('game'); };
+  if (c) c.onclick = () => { g = saved; tour = saved.tourMode ? loadTour() : null; go('game'); resumeNet(); };
   const ct = document.getElementById('contTour');
-  if (ct) ct.onclick = () => between.open();
+  if (ct) ct.onclick = () => { between.open(); resumeNet(); };
 }
 function tourToResume(saved) {
   const t = loadTour();
@@ -2108,3 +2209,4 @@ if ('serviceWorker' in navigator) {
 }
 
 render();
+onlineFromPage();
