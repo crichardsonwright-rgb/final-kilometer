@@ -1,0 +1,21 @@
+name: Temporary relay check
+on: { push: { branches: [claude/project-thread-cgpwre] } }
+permissions: { contents: read }
+jobs:
+  play:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: all-race, relays: "", quick: "1", max: "240" }
+          - { name: all-drops, relays: "", quick: "", max: "200" }
+          - { name: emqx, relays: "wss://broker.emqx.io:8084/mqtt", quick: "1", max: "30" }
+          - { name: hivemq, relays: "wss://broker.hivemq.com:8884/mqtt", quick: "1", max: "30" }
+          - { name: mosquitto, relays: "wss://test.mosquitto.org:8081/mqtt", quick: "1", max: "30" }
+    name: ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: mkdir shots && npm i --no-save playwright && npx playwright install --with-deps chromium
+      - run: (python3 -m http.server 8099 >/dev/null 2>&1 &) ; sleep 1; SRC=$PWD RELAYS="${{ matrix.relays }}" QUICK="${{ matrix.quick }}" MAX="${{ matrix.max }}" node tmp-ci/e2e.mjs
