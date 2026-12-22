@@ -587,7 +587,7 @@ function netAfterRender() {
     bar.onclick = () => go('link');
     document.body.appendChild(bar);
   } else if (!lost && bar) { bar.remove(); bar = null; }
-  if (bar) bar.textContent = net.link?.online ? '📱 Other phone not connected. It will reconnect by itself.' : '📱 The other phone is not connected. Tap to reconnect.';
+  if (bar) bar.textContent = net.link?.online ? '📱 Other phone is away. Reconnecting…' : '📱 The other phone is not connected. Tap to reconnect.';
   N.keepAwake(netGame() && netUp());
 }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') N.keepAwake(netGame() && netUp()); });
