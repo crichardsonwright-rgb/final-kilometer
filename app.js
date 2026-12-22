@@ -696,12 +696,16 @@ function renderLink() {
   let body = '';
   if (open) {
     const humans = g ? E.humanTeams(g) : [];
+    // The host came here from the main menu: offer the race already saved on this phone before a new one.
+    const sv = net.role === 'host' && !g ? load() : null;
+    const svOk = sv && sv.phase !== 'over' && Array.isArray(sv.teams) && E.humanTeams(sv).length === 2;
     body = `<div class="netok">✓ Connected to the other phone</div>
       ${ui.note ? `<p class="hint">${esc(ui.note)}</p>` : ''}
       ${net.role === 'host'
         ? `${hostNet() ? '<button class="btn" id="toRace">Back to the race</button>'
-            : g && humans.length === 2 ? `<button class="btn" id="moveP2">Play this race on two phones</button><p class="hint">${esc(humans[1].name)} moves to the other phone.</p>` : ''}
-           <button class="btn ${hostNet() || (g && humans.length === 2) ? 'secondary' : ''}" id="setUp">Set up a new race</button>
+            : g && humans.length === 2 ? `<button class="btn" id="moveP2">Play this race on two phones</button><p class="hint">${esc(humans[1].name)} moves to the other phone.</p>`
+            : svOk ? `<button class="btn" id="useSaved">Carry on with your saved race</button><p class="hint">${esc(sv.track?.name || '')} · round ${sv.round || 1}. ${esc(E.humanTeams(sv)[1].name)} plays on the other phone.</p>` : ''}
+           <button class="btn ${hostNet() || (g && humans.length === 2) || svOk ? 'secondary' : ''}" id="setUp">Set up a new race</button>
            <p class="hint">Set the race up with 2 players. Player 2 plays on the other phone.</p>`
         : guestNet() ? '<button class="btn" id="toRace">Back to the race</button>'
           : `<p class="netwait"><span class="spin" aria-hidden="true"></span>Waiting for ${esc(net.peer || 'the host')} to start the race…</p>`}
@@ -782,6 +786,12 @@ function renderLink() {
   on('unlink', () => { netStop(); go('home'); });
   on('toRace', () => go('game'));
   on('setUp', () => go('setup', { setup: loadSetup(), step: 0 }));
+  on('useSaved', () => {
+    const sv = load(); if (!sv) return;
+    g = sv; tour = sv.tourMode ? loadTour() : null;
+    if (!g.netGuest) { g.netGuest = E.humanTeams(g)[1].id; if (tour) tour.netGuest = g.netGuest; g.netLocked = {}; }
+    ui.handOpen = false; save(); go('game');
+  });
   on('moveP2', () => { g.netGuest = E.humanTeams(g)[1].id; if (tour) tour.netGuest = g.netGuest; g.netLocked = {}; ui.handOpen = false; save(); go('game'); });
   const useCode = async (code) => {
     stopScan();
@@ -858,18 +868,23 @@ function renderHome() {
   // A Grand Tour between stages (or with its final results not yet seen) is kept in its own save: offer it too.
   const between = !live || !saved.tourMode ? tourToResume(saved) : null;
   const rejoin = !net.link && loadOnline()?.role === 'guest' ? loadOnline() : null;
+  // This phone is still linked as the guest (it left the race screen, or the host paused): the race lives on the host's phone.
+  const back = net.link && net.role === 'guest' ? net.link : null;
   app.innerHTML = `<div class="home"><div class="hometitle">The Final<br>Kilometer</div><div class="homesub">A CYCLING RACE FOR 1 TO 4</div>
     <div class="homehero">${HERO()}</div>
     ${rejoin ? `<button class="door cont" id="rejoin"><span><small>CONTINUE</small><b>Online game</b><small>Rejoin with code ${N.showGameCode(rejoin.code)}</small></span><i>›</i></button>` : ''}
+    ${back ? `<button class="door cont" id="back"><span><small>CONTINUE</small><b>${back.online ? 'Online game' : 'Two-phone race'}</b><small>${netUp() ? `Back to the race${net.peer ? ` with ${esc(net.peer)}` : ''}` : 'Reconnect to the other phone'}${back.online ? ` · code ${N.showGameCode(back.code)}` : ''}</small></span><i>›</i></button>` : ''}
     ${live ? `<button class="door cont" id="cont"><span><small>CONTINUE</small><b>${tr ? `Grand Tour · stage ${tr.idx + 1} of ${tr.opts.stages.length}` : 'Your race'}</b><small>Round ${saved.round || 1} · ${esc(saved.track.name)}</small></span><i>›</i></button>` : ''}
     ${between ? `<button class="door cont" id="contTour"><span><small>CONTINUE</small><b>${between.label}</b><small>${between.sub}</small></span><i>›</i></button>` : ''}
-    <button class="door ${live || between ? '' : 'main'}" id="new"><span><b>New race</b><small>A single race or a Grand Tour</small></span><i>›</i></button>
+    <button class="door ${live || between || back || rejoin ? '' : 'main'}" id="new"><span><b>New race</b><small>A single race or a Grand Tour</small></span><i>›</i></button>
     <button class="door" id="two"><span><b>Two phones</b><small>${net.link?.open ? 'Connected to the other phone' : net.link?.online ? `Online game ${N.showGameCode(net.link.code)} is open` : 'Play online with a code, or on the same Wi-Fi'}</small></span><i>›</i></button>
     <button class="door" id="work"><span><b>Course workshop</b><small>Build, generate and share courses</small></span><i>›</i></button>
     <div class="row homelinks"><button class="btn secondary" id="rules">How to play</button><button class="btn secondary" id="settings">Settings</button></div></div>`;
   document.getElementById('new').onclick = () => go('setup', { setup: loadSetup(), step: 0 });
   document.getElementById('work').onclick = () => go('courses', { setup: loadSetup() });
   document.getElementById('two').onclick = () => { go('link'); if (net.role === 'guest' && netUp()) net.link.send({ t: 'hello' }); };
+  const bk = document.getElementById('back');
+  if (bk) bk.onclick = () => { if (g && guestNet() && netUp()) { go('game'); return; } go('link'); if (netUp()) net.link.send({ t: 'hello' }); };
   const rj = document.getElementById('rejoin');
   if (rj) rj.onclick = () => { startOnline('guest', rejoin.code); go('link'); };
   document.getElementById('rules').onclick = showRules;
@@ -1405,6 +1420,8 @@ function bindRealSummary(st) {
 
 function startRace(st) {
   const prev = loadTour(), prevN = prev?.opts?.stages?.length || 0;
+  const was = load();
+  if (was && !was.tourMode && was.phase !== 'over' && Array.isArray(was.teams) && !confirm(`You have a race going (${was.track?.name || 'saved race'}, round ${was.round || 1}). Starting a new one replaces it. Carry on?`)) return;
   const going = prev && !prev.done && prev.idx < prevN;
   if (st.mode === 'real' || st.mode === 'tour') {
     if (going && !confirm(`You have a Grand Tour going (stage ${prev.idx + 1} of ${prevN}). Starting a new one replaces it. Carry on?`)) return;
