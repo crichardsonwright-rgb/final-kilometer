@@ -698,14 +698,17 @@ function renderLink() {
     const humans = g ? E.humanTeams(g) : [];
     // The host came here from the main menu: offer the race already saved on this phone before a new one.
     const sv = net.role === 'host' && !g ? load() : null;
-    const svOk = sv && sv.phase !== 'over' && Array.isArray(sv.teams) && E.humanTeams(sv).length === 2;
+    // A saved race to carry on (also a Grand Tour between stages): the one open on this phone, or the one saved here.
+    const svOk = sv && Array.isArray(sv.teams) && E.humanTeams(sv).length === 2 && (sv.phase !== 'over' || (sv.tourMode && loadTour()));
+    const src = !hostNet() && g && humans.length === 2 ? g : svOk ? sv : null;
+    const pickAway = src ? `<p class="hint">${esc(src.track?.name || '')}${src.phase === 'over' ? ' · finished, next stage to come' : ` · round ${src.round || 1}`}. Who plays on the other phone?</p>
+      ${E.humanTeams(src).map((h) => `<button class="btn" data-away="${esc(h.id)}">${esc(h.name)} plays on the other phone</button>`).join('')}` : '';
     body = `<div class="netok">✓ Connected to the other phone</div>
       ${ui.note ? `<p class="hint">${esc(ui.note)}</p>` : ''}
       ${net.role === 'host'
         ? `${hostNet() ? '<button class="btn" id="toRace">Back to the race</button>'
-            : g && humans.length === 2 ? `<button class="btn" id="moveP2">Play this race on two phones</button><p class="hint">${esc(humans[1].name)} moves to the other phone.</p>`
-            : svOk ? `<button class="btn" id="useSaved">Carry on with your saved race</button><p class="hint">${esc(sv.track?.name || '')} · round ${sv.round || 1}. ${esc(E.humanTeams(sv)[1].name)} plays on the other phone.</p>` : ''}
-           <button class="btn ${hostNet() || (g && humans.length === 2) || svOk ? 'secondary' : ''}" id="setUp">Set up a new race</button>
+            : pickAway}
+           <button class="btn ${hostNet() || src ? 'secondary' : ''}" id="setUp">Set up a new race</button>
            <p class="hint">Set the race up with 2 players. Player 2 plays on the other phone.</p>`
         : guestNet() ? '<button class="btn" id="toRace">Back to the race</button>'
           : `<p class="netwait"><span class="spin" aria-hidden="true"></span>Waiting for ${esc(net.peer || 'the host')} to start the race…</p>`}
@@ -786,13 +789,16 @@ function renderLink() {
   on('unlink', () => { netStop(); go('home'); });
   on('toRace', () => go('game'));
   on('setUp', () => go('setup', { setup: loadSetup(), step: 0 }));
-  on('useSaved', () => {
-    const sv = load(); if (!sv) return;
-    g = sv; tour = sv.tourMode ? loadTour() : null;
-    if (!g.netGuest) { g.netGuest = E.humanTeams(g)[1].id; if (tour) tour.netGuest = g.netGuest; g.netLocked = {}; }
-    ui.handOpen = false; save(); go('game');
-  });
-  on('moveP2', () => { g.netGuest = E.humanTeams(g)[1].id; if (tour) tour.netGuest = g.netGuest; g.netLocked = {}; ui.handOpen = false; save(); go('game'); });
+  // Move one player of a pass-and-play race to the other phone; cards already chosen this round stay chosen.
+  app.querySelectorAll('[data-away]').forEach((b) => { b.onclick = () => {
+    if (!g) { const sv = load(); if (!sv) return; g = sv; tour = sv.tourMode ? loadTour() : null; }
+    const hs = E.humanTeams(g), away = hs.find((h) => h.id === b.dataset.away);
+    if (!away || hs.length !== 2) return;
+    g.netGuest = away.id; if (tour) tour.netGuest = away.id;
+    g.netLocked = {};
+    if (g.phase === 'energy' && !g.tt) hs.forEach((h, i) => { if (i < g.energyIdx) g.netLocked[h.id] = true; });
+    ui.handOpen = false; save(); saveTour(); go('game');
+  }; });
   const useCode = async (code) => {
     stopScan();
     ui.linkBusy = true; ui.linkErr = ''; render();
